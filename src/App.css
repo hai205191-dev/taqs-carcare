@@ -2234,3 +2234,6 @@ html[dir="rtl"] .lightbox-close { left: auto; right: 18px; }
 .auth-gate-bottom button:hover{color:var(--emerald-glow)}
 .otp-input{text-align:center;font-size:28px!important;letter-spacing:.35em;font-family:var(--font-en)!important;font-weight:800;padding:14px!important}
 @media(max-width:520px){.auth-gate-card{padding:26px 20px}.auth-gate-top,.auth-gate-bottom{padding:16px 20px}}
+
+.auth-gate-actions{display:flex;flex-direction:column;gap:12px}
+.auth-gate-actions .btn{justify-content:center}

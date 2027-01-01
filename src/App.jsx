@@ -423,6 +423,11 @@ export default function App() {
       setAdminSession(session || null)
       setCustomerSession(session || null)
       if (!session) { sessionStorage.removeItem('taqs_admin_session'); setUser(null) }
+      else if (session.user) {
+        supabase.from('taqs_profiles').select('name,phone,email').eq('user_id', session.user.id).maybeSingle().then(({ data: prof }) => {
+          if (prof && alive) setUser({ name: prof.name || session.user.email?.split('@')[0] || '', phone: prof.phone || '', email: prof.email || session.user.email || '' })
+        })
+      }
       setAuthReady(true)
     })
     loadSharedState().then(remote => {
@@ -526,8 +531,10 @@ export default function App() {
           onSendOtp={sendEmailOtp}
           onVerifyOtp={async (email, token, profile) => {
             await verifyEmailOtp(email, token)
-            await saveCustomerProfile({ ...profile, email })
-            setUser({ name: profile.name || email.split('@')[0], phone: profile.phone || '', email })
+            if (profile) {
+              await saveCustomerProfile({ ...profile, email })
+              setUser({ name: profile.name || email.split('@')[0], phone: profile.phone || '', email })
+            }
           }}
         />
       </>
