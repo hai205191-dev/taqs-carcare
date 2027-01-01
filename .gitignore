@@ -1,0 +1,8 @@
+﻿node_modules/
+dist/
+.DS_Store
+*.log
+taqs-dist.zip
+_fix*.cjs
+_p.cjs
+_chk.cjs
