@@ -1,0 +1,83 @@
+import { createClient } from '@supabase/supabase-js'
+
+// Public publishable key — safe for browser. Access control is enforced by RLS in Supabase.
+const SUPABASE_URL = 'https://blpspsiodcnoknkjpzjg.supabase.co'
+const SUPABASE_KEY = 'sb_publishable_bPq5IBZ7Zck564T291QmiA_54bVfoB-'
+
+export const supabase = (SUPABASE_URL && SUPABASE_KEY)
+  ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
+  : null
+
+export const BUCKET = 'taqs-images'
+
+export async function loadSharedState() {
+  if (!supabase) return null
+  try {
+    const { data, error } = await supabase.from('taqs_state').select('data').eq('id', 'main').maybeSingle()
+    if (error) { console.warn('TAQS: loadSharedState', error.message); return null }
+    return data?.data || null
+  } catch (e) { console.warn('TAQS: loadSharedState', e); return null }
+}
+
+export async function saveSharedState(state) {
+  if (!supabase) return false
+  try {
+    const { error } = await supabase.from('taqs_state').upsert({ id: 'main', data: state, updated_at: new Date().toISOString() })
+    if (error) { console.warn('TAQS: saveSharedState', error.message); return false }
+    return true
+  } catch (e) { console.warn('TAQS: saveSharedState', e); return false }
+}
+
+export async function loadSharedBookings() {
+  if (!supabase) return null
+  try {
+    const { data, error } = await supabase.from('taqs_bookings').select('id,data,status,created_at').order('created_at', { ascending: false })
+    if (error) { console.warn('TAQS: loadSharedBookings', error.message); return null }
+    return (data || []).map(r => ({ ...(r.data || {}), id: r.id, status: r.status, createdAt: r.created_at }))
+  } catch (e) { console.warn('TAQS: loadSharedBookings', e); return null }
+}
+
+export async function insertSharedBooking(b) {
+  if (!supabase) return null
+  try {
+    const { id, status, createdAt, ...rest } = b
+    const { data, error } = await supabase.from('taqs_bookings').insert({ data: rest, status: 'pending' }).select('id,created_at').single()
+    if (error) { console.warn('TAQS: insertSharedBooking', error.message); return null }
+    return { ...rest, id: data.id, status: 'pending', createdAt: data.created_at }
+  } catch (e) { console.warn('TAQS: insertSharedBooking', e); return null }
+}
+
+export async function patchSharedBooking(id, patch) {
+  if (!supabase) return false
+  try {
+    let update = { ...patch }
+    if (patch.status) {
+      const { data: cur } = await supabase.from('taqs_bookings').select('data').eq('id', id).maybeSingle()
+      update = { status: patch.status, data: { ...(cur?.data || {}), status: patch.status } }
+    }
+    const { error } = await supabase.from('taqs_bookings').update(update).eq('id', id)
+    if (error) { console.warn('TAQS: patchSharedBooking', error.message); return false }
+    return true
+  } catch (e) { console.warn('TAQS: patchSharedBooking', e); return false }
+}
+
+export async function removeSharedBooking(id) {
+  if (!supabase) return false
+  try {
+    const { error } = await supabase.from('taqs_bookings').delete().eq('id', id)
+    if (error) { console.warn('TAQS: removeSharedBooking', error.message); return false }
+    return true
+  } catch (e) { console.warn('TAQS: removeSharedBooking', e); return false }
+}
+
+export async function uploadImage(file) {
+  if (!supabase) return null
+  try {
+    const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
+    const path = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`
+    const { error } = await supabase.storage.from(BUCKET).upload(path, file, { cacheControl: '3600', upsert: false, contentType: file.type || 'image/jpeg' })
+    if (error) { console.warn('TAQS: uploadImage', error.message); return null }
+    const { data } = supabase.storage.from(BUCKET).getPublicUrl(path)
+    return data?.publicUrl || null
+  } catch (e) { console.warn('TAQS: uploadImage', e); return null }
+}

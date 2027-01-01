@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useRef, useMemo } from 'react'
 import './App.css'
+import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote } from './supabase'
 
 /* ============================================
    TAQS CAR CARE - Premium Experience
@@ -380,7 +381,9 @@ export default function App() {
   const [galleryItems, setGalleryItems] = useState(() => { const v = loadLS('taqs_gallery', DEFAULT_GALLERY); const ok = Array.isArray(v) && v.length && v.every(x => x && (x.src || (x.before && x.after))); const isOldDefault = ok && v.some(x => typeof x.src === 'string' && x.src.includes('unsplash.com')); return (ok && !isOldDefault) ? v : DEFAULT_GALLERY })
   const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS, ...loadLS('taqs_settings', {}) }))
   const [offers, setOffers] = useState(() => { const v = loadLS('taqs_offers', DEFAULT_OFFERS); return Array.isArray(v) ? v : DEFAULT_OFFERS })
-  const [adminAuthed, setAdminAuthed] = useState(() => sessionStorage.getItem('taqs_admin') === '1')
+  const [adminSession, setAdminSession] = useState(null)
+  const [sharedReady, setSharedReady] = useState(!supabase)
+  const adminAuthed = !!adminSession
   const [user, setUser] = useState(() => loadLS('taqs_user', null))
   const [showLogin, setShowLogin] = useState(false)
   const [lightbox, setLightbox] = useState(null)
@@ -396,6 +399,44 @@ export default function App() {
   }, [t, servicesData])
 
   useEffect(() => { const tm = setTimeout(() => setLoading(false), 900); return () => clearTimeout(tm) }, [])
+
+  // Supabase: live session + shared site state
+  useEffect(() => {
+    if (!supabase) return
+    let alive = true
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive) setAdminSession(data?.session || null)
+    })
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
+      if (alive) setAdminSession(session || null)
+    })
+    loadSharedState().then(remote => {
+      if (!alive) return
+      if (remote) {
+        if (remote.servicesData !== undefined) setServicesData(remote.servicesData)
+        if (Array.isArray(remote.galleryItems) && remote.galleryItems.length) setGalleryItems(remote.galleryItems)
+        if (remote.settings) setSettings(prev => ({ ...prev, ...remote.settings }))
+        if (Array.isArray(remote.offers)) setOffers(remote.offers)
+      }
+      setSharedReady(true)
+    })
+    return () => { alive = false; sub?.subscription?.unsubscribe() }
+  }, [])
+
+  // Shared bookings load for admin + persist shared content
+  useEffect(() => {
+    if (adminAuthed && supabase) {
+      loadSharedBookings().then(list => { if (Array.isArray(list)) setBookings(list) })
+    }
+  }, [adminAuthed])
+
+  useEffect(() => {
+    if (!sharedReady || !adminAuthed || !supabase) return
+    const tm = setTimeout(() => {
+      saveSharedState({ servicesData, galleryItems, settings, offers })
+    }, 400)
+    return () => clearTimeout(tm)
+  }, [sharedReady, adminAuthed, servicesData, galleryItems, settings, offers])
 
   useEffect(() => {
     document.documentElement.lang = lang
@@ -429,9 +470,23 @@ export default function App() {
   }
   const goAdmin = () => { window.location.hash = '#/admin'; setMenuOpen(false) }
 
-  const addBooking = (b) => setBookings(prev => [{ ...b, id: uid('b'), status: 'pending', createdAt: new Date().toISOString() }, ...prev])
-  const updateBooking = (id, patch) => setBookings(prev => prev.map(b => b.id === id ? { ...b, ...patch } : b))
-  const deleteBooking = (id) => setBookings(prev => prev.filter(b => b.id !== id))
+  const addBooking = (b) => {
+    const local = { ...b, id: uid('b'), status: 'pending', createdAt: new Date().toISOString() }
+    setBookings(prev => [local, ...prev])
+    if (supabase) {
+      insertSharedBooking(b).then(saved => {
+        if (saved) setBookings(prev => prev.map(x => x.id === local.id ? saved : x))
+      })
+    }
+  }
+  const updateBooking = (id, patch) => {
+    setBookings(prev => prev.map(b => b.id === id ? { ...b, ...patch } : b))
+    if (supabase) patchSharedBooking(id, patch)
+  }
+  const deleteBooking = (id) => {
+    setBookings(prev => prev.filter(b => b.id !== id))
+    if (supabase) removeSharedBooking(id)
+  }
   const upsertService = (id, patch) => setServicesData(prev => ({ ...(prev || {}), [id]: { ...((prev||{})[id]||{}), ...patch } }))
   const resetServices = () => setServicesData(null)
 
@@ -456,8 +511,17 @@ export default function App() {
       {route === 'admin' ? (
         <AdminView t={t} lang={lang} isAr={isAr}
           authed={adminAuthed}
-          onLogin={() => { setAdminAuthed(true); sessionStorage.setItem('taqs_admin','1') }}
-          onLogout={() => { setAdminAuthed(false); sessionStorage.removeItem('taqs_admin') }}
+          supabaseEnabled={!!supabase}
+          uploadImageFile={uploadImageRemote}
+          onLogin={async (email, password) => {
+            if (!supabase) { setAdminSession({ demo: true }); return }
+            const { error } = await supabase.auth.signInWithPassword({ email, password })
+            if (error) throw error
+          }}
+          onLogout={async () => {
+            if (supabase) await supabase.auth.signOut()
+            setAdminSession(null)
+          }}
           bookings={bookings} updateBooking={updateBooking} deleteBooking={deleteBooking}
           services={services} upsertService={upsertService} resetServices={resetServices}
           galleryItems={galleryItems} setGalleryItems={setGalleryItems}
@@ -1238,10 +1302,12 @@ function Lightbox({ item, onClose, t }) {
 }
 
 /* ---------- Admin ---------- */
-function AdminView({ t, lang, isAr, authed, onLogin, onLogout, bookings, updateBooking, deleteBooking, services, upsertService, resetServices, galleryItems, setGalleryItems, settings, setSettings, offers, setOffers }) {
+function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, onLogin, onLogout, bookings, updateBooking, deleteBooking, services, upsertService, resetServices, galleryItems, setGalleryItems, settings, setSettings, offers, setOffers }) {
   const a = t.admin
+  const [email, setEmail] = useState('')
   const [pass, setPass] = useState('')
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState('bookings')
   const [saved, setSaved] = useState('')
   const [draftServices, setDraftServices] = useState({})
@@ -1260,17 +1326,31 @@ function AdminView({ t, lang, isAr, authed, onLogin, onLogout, bookings, updateB
     return (
       <main className="admin-page">
         <div className="container admin-login-wrap">
-          <form className="admin-login-card" onSubmit={(e)=>{ e.preventDefault(); if(pass===ADMIN_PASSWORD){ onLogin(); setErr('') } else setErr(a.wrong) }}>
+          <form className="admin-login-card" onSubmit={async (e)=>{
+            e.preventDefault(); setErr(''); setBusy(true)
+            try {
+              if (supabaseEnabled) await onLogin(email.trim(), pass)
+              else if (pass === ADMIN_PASSWORD) await onLogin()
+              else { setErr(a.wrong); setBusy(false); return }
+            } catch (err) { setErr(err?.message || a.wrong) }
+            setBusy(false)
+          }}>
             <div className="admin-login-icon"><Icon name="shield" size={24} /></div>
             <h1>{a.loginTitle}</h1>
             <p>{a.loginDesc}</p>
+            {supabaseEnabled && (
+              <div className="field">
+                <label>{isAr ? 'الإيميل' : 'Email'}</label>
+                <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com" autoComplete="username" />
+              </div>
+            )}
             <div className="field">
-              <label>{a.password}</label>
-              <input type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="••••••••" />
+              <label>{supabaseEnabled ? a.password : a.password}</label>
+              <input type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
               {err && <span className="field-error">{err}</span>}
             </div>
-            <button type="submit" className="btn btn-primary btn-block">{a.loginBtn}</button>
-            <p className="admin-hint">{isAr ? 'كلمة المرور التجريبية: taqs2027' : 'Demo password: taqs2027'}</p>
+            <button type="submit" disabled={busy} className="btn btn-primary btn-block">{busy ? '...' : a.loginBtn}</button>
+            {!supabaseEnabled && <p className="admin-hint">{isAr ? 'كلمة المرور التجريبية: taqs2027' : 'Demo password: taqs2027'}</p>}
           </form>
         </div>
       </main>
@@ -1389,7 +1469,7 @@ function AdminView({ t, lang, isAr, authed, onLogin, onLogout, bookings, updateB
                       <div className="field full"><label>{isAr ? 'وصف الخدمة' : 'Description'}</label><input value={d.desc || ''} onChange={e=>setDraftServices(p=>({...p,[s.id]:{...p[s.id],desc:e.target.value}}))} /></div>
                       <div className="field full">
                         <label>{isAr ? 'صورة الخدمة (ملف أو رابط)' : 'Service image (file or URL)'}</label>
-                        <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const data=await fileToDataUrl(f); setDraftServices(p=>({...p,[s.id]:{...p[s.id],img:data}})) } }} />
+                        <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const data = uploadImageFile ? await uploadImageFile(f) : await fileToDataUrl(f); if(data) setDraftServices(p=>({...p,[s.id]:{...p[s.id],img:data}})) } }} />
                         <input value={(d.img || '').startsWith('data:') ? '' : (d.img || '')} onChange={e=>setDraftServices(p=>({...p,[s.id]:{...p[s.id],img:e.target.value}}))} placeholder="https://... أو /images/work/..." />
                         {d.img && <img src={d.img} alt="" className="admin-upload-preview" />}
                       </div>
@@ -1426,13 +1506,13 @@ function AdminView({ t, lang, isAr, authed, onLogin, onLogout, bookings, updateB
                 <>
                   <div className="field">
                     <label>{isAr ? 'صورة قبل (ملف أو رابط)' : 'Before image (file or URL)'}</label>
-                    <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const d=await fileToDataUrl(f); setNewImg(p=>({...p,before:d})) } }} />
+                    <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const d = uploadImageFile ? await uploadImageFile(f) : await fileToDataUrl(f); if(d) setNewImg(p=>({...p,before:d})) } }} />
                     <input value={newImg.before.startsWith('data:') ? '' : newImg.before} onChange={e=>setNewImg(p=>({...p,before:e.target.value}))} placeholder="https://..." />
                     {newImg.before && <img src={newImg.before} alt="" className="admin-upload-preview" />}
                   </div>
                   <div className="field">
                     <label>{isAr ? 'صورة بعد (ملف أو رابط)' : 'After image (file or URL)'}</label>
-                    <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const d=await fileToDataUrl(f); setNewImg(p=>({...p,after:d})) } }} />
+                    <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const d = uploadImageFile ? await uploadImageFile(f) : await fileToDataUrl(f); if(d) setNewImg(p=>({...p,after:d})) } }} />
                     <input value={newImg.after.startsWith('data:') ? '' : newImg.after} onChange={e=>setNewImg(p=>({...p,after:e.target.value}))} placeholder="https://..." />
                     {newImg.after && <img src={newImg.after} alt="" className="admin-upload-preview" />}
                   </div>
@@ -1441,7 +1521,7 @@ function AdminView({ t, lang, isAr, authed, onLogin, onLogout, bookings, updateB
                 <>
                   <div className="field">
                     <label>{isAr ? 'الصورة (ملف أو رابط)' : 'Image (file or URL)'}</label>
-                    <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const d=await fileToDataUrl(f); setNewImg(p=>({...p,src:d})) } }} />
+                    <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const d = uploadImageFile ? await uploadImageFile(f) : await fileToDataUrl(f); if(d) setNewImg(p=>({...p,src:d})) } }} />
                     <input value={newImg.src.startsWith('data:') ? '' : newImg.src} onChange={e=>setNewImg(p=>({...p,src:e.target.value}))} placeholder="https://..." />
                     {newImg.src && <img src={newImg.src} alt="" className="admin-upload-preview" />}
                   </div>
