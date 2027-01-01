@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect, useRef, useMemo } from 'react'
 import './App.css'
-import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote } from './supabase'
+import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendEmailOtp, verifyEmailOtp, saveCustomerProfile, signOutAuth } from './supabase'
 
 /* ============================================
    TAQS CAR CARE - Premium Experience
@@ -382,8 +382,10 @@ export default function App() {
   const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS, ...loadLS('taqs_settings', {}) }))
   const [offers, setOffers] = useState(() => { const v = loadLS('taqs_offers', DEFAULT_OFFERS); return Array.isArray(v) ? v : DEFAULT_OFFERS })
   const [adminSession, setAdminSession] = useState(null)
+  const [customerSession, setCustomerSession] = useState(null)
+  const [authReady, setAuthReady] = useState(!supabase)
   const [sharedReady, setSharedReady] = useState(!supabase)
-  const adminAuthed = !!adminSession
+  const adminAuthed = !!adminSession && sessionStorage.getItem('taqs_admin_session') === '1'
   const [user, setUser] = useState(() => loadLS('taqs_user', null))
   const [showLogin, setShowLogin] = useState(false)
   const [lightbox, setLightbox] = useState(null)
@@ -405,10 +407,23 @@ export default function App() {
     if (!supabase) return
     let alive = true
     supabase.auth.getSession().then(({ data }) => {
-      if (alive) setAdminSession(data?.session || null)
+      if (!alive) return
+      const s = data?.session || null
+      setAdminSession(s)
+      setCustomerSession(s)
+      if (s?.user) {
+        supabase.from('taqs_profiles').select('name,phone,email').eq('user_id', s.user.id).maybeSingle().then(({ data: prof }) => {
+          if (prof && alive) setUser({ name: prof.name || s.user.email?.split('@')[0] || '', phone: prof.phone || '', email: prof.email || s.user.email || '' })
+        })
+      }
+      setAuthReady(true)
     })
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
-      if (alive) setAdminSession(session || null)
+      if (!alive) return
+      setAdminSession(session || null)
+      setCustomerSession(session || null)
+      if (!session) { sessionStorage.removeItem('taqs_admin_session'); setUser(null) }
+      setAuthReady(true)
     })
     loadSharedState().then(remote => {
       if (!alive) return
@@ -499,6 +514,26 @@ export default function App() {
     { id:'contact', label:t.nav.contact, action:() => goHome('contact') },
   ]
 
+  const needCustomerGate = !!supabase && route !== 'admin' && authReady && !customerSession && !adminAuthed
+
+  if (needCustomerGate) {
+    return (
+      <>
+        {loading && <Preloader />}
+        <CustomerAuthGate isAr={isAr} lang={lang} isLoading={loading}
+          onLang={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
+          onAdmin={() => { window.location.hash = '#/admin'; setRoute('admin') }}
+          onSendOtp={sendEmailOtp}
+          onVerifyOtp={async (email, token, profile) => {
+            await verifyEmailOtp(email, token)
+            await saveCustomerProfile({ ...profile, email })
+            setUser({ name: profile.name || email.split('@')[0], phone: profile.phone || '', email })
+          }}
+        />
+      </>
+    )
+  }
+
   return (
     <div className="app">
       {loading && <Preloader />}
@@ -506,7 +541,7 @@ export default function App() {
         navItems={navItems} route={route} user={user}
         onLang={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
         onBook={() => goHome('booking')} onAdmin={goAdmin} onLogo={() => goHome('hero')}
-        onLogin={() => setShowLogin(true)} onLogout={() => setUser(null)} />
+        onLogin={() => setShowLogin(true)} onLogout={async () => { await signOutAuth(); setCustomerSession(null); setUser(null); saveLS('taqs_user', null) }} />
 
       {route === 'admin' ? (
         <AdminView t={t} lang={lang} isAr={isAr}
@@ -514,13 +549,16 @@ export default function App() {
           supabaseEnabled={!!supabase}
           uploadImageFile={uploadImageRemote}
           onLogin={async (email, password) => {
-            if (!supabase) { setAdminSession({ demo: true }); return }
+            if (!supabase) { sessionStorage.setItem('taqs_admin_session','1'); setAdminSession({ demo: true }); return }
             const { error } = await supabase.auth.signInWithPassword({ email, password })
             if (error) throw error
+            sessionStorage.setItem('taqs_admin_session','1')
           }}
           onLogout={async () => {
-            if (supabase) await supabase.auth.signOut()
+            sessionStorage.removeItem('taqs_admin_session')
+            if (supabase) await signOutAuth()
             setAdminSession(null)
+            setCustomerSession(null)
           }}
           bookings={bookings} updateBooking={updateBooking} deleteBooking={deleteBooking}
           services={services} upsertService={upsertService} resetServices={resetServices}

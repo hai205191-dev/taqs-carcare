@@ -2209,3 +2209,28 @@ html[dir="rtl"] .lightbox-close { left: auto; right: 18px; }
 .admin-service-fields input[type="file"]{padding:10px 12px;background:rgba(255,255,255,.04);border:1px dashed rgba(255,255,255,.18);border-radius:12px;color:#cfd8d3;min-height:48px}
 .admin-gallery-form input[type="file"]::file-selector-button,
 .admin-service-fields input[type="file"]::file-selector-button{margin-inline-end:10px;padding:8px 12px;border-radius:999px;border:1px solid rgba(47,185,122,.35);background:rgba(47,185,122,.12);color:#dff8ec;font:inherit;font-weight:700;cursor:pointer}
+
+
+/* ---------- Customer Auth Gate (first visit) ---------- */
+.auth-gate{position:fixed;inset:0;min-height:100vh;background:#101315;color:#f5f7f6;display:flex;flex-direction:column;z-index:1500;overflow-y:auto}
+.auth-gate-bg{position:fixed;inset:0;z-index:0;overflow:hidden}
+.auth-gate-bg img{width:100%;height:100%;object-fit:cover;filter:grayscale(.35) brightness(.42)}
+.auth-gate-shade{position:absolute;inset:0;background:radial-gradient(circle at 50% 45%,rgba(16,19,21,.45),rgba(10,12,14,.92) 75%)}
+.auth-gate-top,.auth-gate-center,.auth-gate-bottom{position:relative;z-index:1}
+.auth-gate-top{display:flex;align-items:center;justify-content:space-between;padding:24px clamp(20px,5vw,64px)}
+.auth-gate-center{flex:1;display:flex;align-items:center;justify-content:center;padding:24px 20px 40px}
+.auth-gate-card{width:min(100%,470px);background:rgba(24,28,32,.94);border:1px solid rgba(255,255,255,.1);border-radius:26px;padding:clamp(28px,4vw,42px);box-shadow:0 28px 80px rgba(0,0,0,.45);backdrop-filter:blur(14px)}
+.auth-gate-badge{width:56px;height:56px;border-radius:16px;background:rgba(47,185,122,.12);border:1px solid rgba(47,185,122,.28);color:var(--emerald-glow);display:flex;align-items:center;justify-content:center;margin-bottom:20px}
+.auth-gate-kicker{font-family:var(--font-en);font-size:12px;font-weight:800;letter-spacing:.2em;color:var(--emerald-glow);margin:0 0 8px}
+.auth-gate-title{font-size:clamp(26px,4vw,34px);font-weight:800;margin:0 0 10px;color:#f5f7f6}
+.auth-gate-desc{color:#b9c5bf;line-height:1.8;margin:0 0 24px;font-size:15px}
+.auth-gate-form{display:flex;flex-direction:column;gap:16px}
+.auth-gate-form .field{margin:0}
+.auth-gate-links{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:6px}
+.auth-gate-links button{background:none;border:0;color:var(--emerald-glow);font:inherit;font-size:14px;font-weight:700;cursor:pointer;padding:4px}
+.auth-gate-note{margin:20px 0 0;font-size:12px;color:#86928d;text-align:center;line-height:1.7}
+.auth-gate-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px clamp(20px,5vw,64px);font-size:13px;color:#8c9691;border-top:1px solid rgba(255,255,255,.06)}
+.auth-gate-bottom button{background:none;border:0;color:#d7e2dc;font:inherit;font-weight:700;cursor:pointer}
+.auth-gate-bottom button:hover{color:var(--emerald-glow)}
+.otp-input{text-align:center;font-size:28px!important;letter-spacing:.35em;font-family:var(--font-en)!important;font-weight:800;padding:14px!important}
+@media(max-width:520px){.auth-gate-card{padding:26px 20px}.auth-gate-top,.auth-gate-bottom{padding:16px 20px}}

@@ -81,3 +81,32 @@ export async function uploadImage(file) {
     return data?.publicUrl || null
   } catch (e) { console.warn('TAQS: uploadImage', e); return null }
 }
+
+/* ---------- Customer email OTP ---------- */
+export async function sendEmailOtp(email) {
+  if (!supabase) throw new Error('Supabase not configured')
+  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } })
+  if (error) throw error
+  return true
+}
+
+export async function verifyEmailOtp(email, token) {
+  if (!supabase) throw new Error('Supabase not configured')
+  const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' })
+  if (error) throw error
+  return data
+}
+
+export async function saveCustomerProfile({ name, phone, email }) {
+  if (!supabase) return
+  try {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return
+    await supabase.from('taqs_profiles').upsert({ user_id: user.id, name: name || '', phone: phone || '', email: email || user.email || '' })
+  } catch (e) { console.warn('TAQS: saveCustomerProfile', e) }
+}
+
+export async function signOutAuth() {
+  if (!supabase) return
+  try { await supabase.auth.signOut() } catch (e) { console.warn('TAQS: signOut', e) }
+}
