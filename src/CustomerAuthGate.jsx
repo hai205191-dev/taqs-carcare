@@ -70,7 +70,7 @@ export default function CustomerAuthGate({ isAr, lang, onLang, onAdmin, onSendOt
   return (
     <div className="auth-gate">
       <div className="auth-gate-bg" aria-hidden="true">
-        <img src="/images/work/taqs-work-3.png" alt="" />
+        <img src="./images/work/taqs-work-3.png" alt="" />
         <div className="auth-gate-shade"></div>
       </div>
       <div className="auth-gate-top">

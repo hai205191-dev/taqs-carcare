@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useRef, useMemo } from 'react'
 import './App.css'
+import CustomerAuthGate from './CustomerAuthGate'
 import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendEmailOtp, verifyEmailOtp, saveCustomerProfile, signOutAuth } from './supabase'
 
 /* ============================================
@@ -222,12 +223,12 @@ const CONTENT = {
 }
 
 const DEFAULT_GALLERY = [
-  { id:'g1', cat:'exterior', type:'single', src:'/images/work/taqs-work-1.png', alt:'سيارة بعد الغسيل الخارجي - TAQS CAR CARE' },
-  { id:'g2', cat:'foam', type:'single', src:'/images/work/taqs-work-2.png', alt:'مرحلة الرغوة والتنظيف الخارجي' },
-  { id:'g3', cat:'exterior', type:'single', src:'/images/work/taqs-work-3.png', alt:'لمعان خارجي بعد العناية' },
-  { id:'g4', cat:'interior', type:'single', src:'/images/work/taqs-work-4.png', alt:'تنظيف داخلي للمقاعد والتابلوه' },
-  { id:'g5', cat:'interior', type:'single', src:'/images/work/taqs-work-5.png', alt:'عناية داخلية دقيقة' },
-  { id:'g6', cat:'polish', type:'single', src:'/images/work/taqs-work-6.png', alt:'تلميع ولمسة نهائية' },
+  { id:'g1', cat:'exterior', type:'single', src:'./images/work/taqs-work-1.png', alt:'سيارة بعد الغسيل الخارجي - TAQS CAR CARE' },
+  { id:'g2', cat:'foam', type:'single', src:'./images/work/taqs-work-2.png', alt:'مرحلة الرغوة والتنظيف الخارجي' },
+  { id:'g3', cat:'exterior', type:'single', src:'./images/work/taqs-work-3.png', alt:'لمعان خارجي بعد العناية' },
+  { id:'g4', cat:'interior', type:'single', src:'./images/work/taqs-work-4.png', alt:'تنظيف داخلي للمقاعد والتابلوه' },
+  { id:'g5', cat:'interior', type:'single', src:'./images/work/taqs-work-5.png', alt:'عناية داخلية دقيقة' },
+  { id:'g6', cat:'polish', type:'single', src:'./images/work/taqs-work-6.png', alt:'تلميع ولمسة نهائية' },
 ]
 
 const DEFAULT_SETTINGS = {
@@ -680,9 +681,7 @@ function Hero({ t, isAr, onBook, onExplore }) {
     <section className="hero" id="hero" ref={heroRef}>
       <div className="hero-media" aria-hidden="true">
         <div className="hero-media-inner" style={{ transform: `translate3d(0, ${offset}px, 0) scale(1.08)` }}>
-          <video className="hero-video" autoPlay muted loop playsInline poster="/images/work/taqs-work-1.png">
-            <source src="https://videos.pexels.com/video-files/6873508/6873508-hd_1920_1080_25fps.mp4" type="video/mp4" />
-          </video>
+          <img className="hero-video" src="./images/work/taqs-work-1.png" alt="" />
         </div>
         <div className="hero-overlay"></div>
         <div className="hero-overlay-bottom"></div>
@@ -1203,7 +1202,7 @@ function CtaBanner({ t, onBook }) {
   return (
     <section className="cta-banner" ref={ref}>
       <div className="cta-banner-bg" aria-hidden="true">
-        <img src="/images/work/taqs-work-3.png" alt="" loading="lazy" />
+        <img src="./images/work/taqs-work-3.png" alt="" loading="lazy" />
         <div className="cta-banner-overlay"></div>
       </div>
       <div className="container cta-banner-inner reveal">
@@ -1515,7 +1514,7 @@ function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, on
                       <div className="field full">
                         <label>{isAr ? 'صورة الخدمة (ملف أو رابط)' : 'Service image (file or URL)'}</label>
                         <input type="file" accept="image/*" onChange={async (e)=>{ const f=e.target.files?.[0]; if(f){ const data = uploadImageFile ? await uploadImageFile(f) : await fileToDataUrl(f); if(data) setDraftServices(p=>({...p,[s.id]:{...p[s.id],img:data}})) } }} />
-                        <input value={(d.img || '').startsWith('data:') ? '' : (d.img || '')} onChange={e=>setDraftServices(p=>({...p,[s.id]:{...p[s.id],img:e.target.value}}))} placeholder="https://... أو /images/work/..." />
+                        <input value={(d.img || '').startsWith('data:') ? '' : (d.img || '')} onChange={e=>setDraftServices(p=>({...p,[s.id]:{...p[s.id],img:e.target.value}}))} placeholder="https://... أو ./images/work/..." />
                         {d.img && <img src={d.img} alt="" className="admin-upload-preview" />}
                       </div>
                       <div className="field full"><label>{isAr ? 'ملاحظة (مثل: سعر تجريبي)' : 'Note (e.g. sample price)'}</label><input value={d.note || ''} onChange={e=>setDraftServices(p=>({...p,[s.id]:{...p[s.id],note:e.target.value}}))} /></div>
