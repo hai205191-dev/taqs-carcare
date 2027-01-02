@@ -1,7 +1,6 @@
 ﻿import { useState, useEffect, useRef, useMemo } from 'react'
 import './App.css'
-import CustomerAuthGate from './CustomerAuthGate'
-import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendEmailOtp, verifyEmailOtp, saveCustomerProfile, signOutAuth } from './supabase'
+import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendWhatsappOtp, verifyWhatsappOtp, signOutAuth, isAdminAllowed, sendPasswordReset, updatePassword } from './supabase'
 
 /* ============================================
    TAQS CAR CARE - Premium Experience
@@ -11,7 +10,6 @@ import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertS
 const WHATSAPP_NUMBER = '966550856550' // editable in code/admin settings display
 const GOOGLE_REVIEWS_URL = 'https://www.google.com/maps/search/?api=1&query=TAQS+CAR+CARE' // replace with real listing URL
 const MAP_EMBED_URL = 'https://www.google.com/maps?q=Riyadh%20Saudi%20Arabia&output=embed' // replace with real location embed
-const ADMIN_PASSWORD = 'taqs2027' // demo only; use real auth on production backend
 
 const CONTENT = {
   ar: {
@@ -383,10 +381,10 @@ export default function App() {
   const [settings, setSettings] = useState(() => ({ ...DEFAULT_SETTINGS, ...loadLS('taqs_settings', {}) }))
   const [offers, setOffers] = useState(() => { const v = loadLS('taqs_offers', DEFAULT_OFFERS); return Array.isArray(v) ? v : DEFAULT_OFFERS })
   const [adminSession, setAdminSession] = useState(null)
-  const [customerSession, setCustomerSession] = useState(null)
-  const [authReady, setAuthReady] = useState(!supabase)
+  const [adminAllowed, setAdminAllowed] = useState(false)
+  const [recoveryMode, setRecoveryMode] = useState(false)
   const [sharedReady, setSharedReady] = useState(!supabase)
-  const adminAuthed = !!adminSession && sessionStorage.getItem('taqs_admin_session') === '1'
+  const adminAuthed = !!adminSession && adminAllowed
   const [user, setUser] = useState(() => loadLS('taqs_user', null))
   const [showLogin, setShowLogin] = useState(false)
   const [lightbox, setLightbox] = useState(null)
@@ -403,33 +401,27 @@ export default function App() {
 
   useEffect(() => { const tm = setTimeout(() => setLoading(false), 900); return () => clearTimeout(tm) }, [])
 
-  // Supabase: live session + shared site state
+  // Supabase: live session + server-side admin allowlist + recovery detection
   useEffect(() => {
     if (!supabase) return
     let alive = true
+    const verifyAdmin = async (s) => {
+      if (!s) { if (alive) setAdminAllowed(false); return }
+      const ok = await isAdminAllowed()
+      if (alive) setAdminAllowed(ok)
+    }
     supabase.auth.getSession().then(({ data }) => {
       if (!alive) return
       const s = data?.session || null
+      if (s && window.location.hash.includes('type=recovery')) setRecoveryMode(true)
       setAdminSession(s)
-      setCustomerSession(s)
-      if (s?.user) {
-        supabase.from('taqs_profiles').select('name,phone,email').eq('user_id', s.user.id).maybeSingle().then(({ data: prof }) => {
-          if (prof && alive) setUser({ name: prof.name || s.user.email?.split('@')[0] || '', phone: prof.phone || '', email: prof.email || s.user.email || '' })
-        })
-      }
-      setAuthReady(true)
+      verifyAdmin(s)
     })
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!alive) return
+      if (event === 'PASSWORD_RECOVERY' && session) setRecoveryMode(true)
       setAdminSession(session || null)
-      setCustomerSession(session || null)
-      if (!session) { sessionStorage.removeItem('taqs_admin_session'); setUser(null) }
-      else if (session.user) {
-        supabase.from('taqs_profiles').select('name,phone,email').eq('user_id', session.user.id).maybeSingle().then(({ data: prof }) => {
-          if (prof && alive) setUser({ name: prof.name || session.user.email?.split('@')[0] || '', phone: prof.phone || '', email: prof.email || session.user.email || '' })
-        })
-      }
-      setAuthReady(true)
+      verifyAdmin(session)
     })
     loadSharedState().then(remote => {
       if (!alive) return
@@ -520,25 +512,17 @@ export default function App() {
     { id:'contact', label:t.nav.contact, action:() => goHome('contact') },
   ]
 
-  const needCustomerGate = !!supabase && route !== 'admin' && authReady && !customerSession && !adminAuthed
-
-  if (needCustomerGate) {
+  if (recoveryMode && supabase) {
     return (
-      <>
-        {loading && <Preloader />}
-        <CustomerAuthGate isAr={isAr} lang={lang} isLoading={loading}
-          onLang={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
-          onAdmin={() => { window.location.hash = '#/admin'; setRoute('admin') }}
-          onSendOtp={sendEmailOtp}
-          onVerifyOtp={async (email, token, profile) => {
-            await verifyEmailOtp(email, token)
-            if (profile) {
-              await saveCustomerProfile({ ...profile, email })
-              setUser({ name: profile.name || email.split('@')[0], phone: profile.phone || '', email })
-            }
-          }}
-        />
-      </>
+      <ResetPasswordView isAr={isAr}
+        onDone={async () => {
+          await signOutAuth()
+          setRecoveryMode(false)
+          setAdminAllowed(false)
+          window.location.hash = '#/admin'
+        }}
+        onUpdate={updatePassword}
+      />
     )
   }
 
@@ -549,7 +533,7 @@ export default function App() {
         navItems={navItems} route={route} user={user}
         onLang={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
         onBook={() => goHome('booking')} onAdmin={goAdmin} onLogo={() => goHome('hero')}
-        onLogin={() => setShowLogin(true)} onLogout={async () => { await signOutAuth(); setCustomerSession(null); setUser(null); saveLS('taqs_user', null) }} />
+        onLogin={() => setShowLogin(true)} onLogout={async () => { await signOutAuth(); setUser(null); saveLS('taqs_user', null) }} />
 
       {route === 'admin' ? (
         <AdminView t={t} lang={lang} isAr={isAr}
@@ -557,16 +541,26 @@ export default function App() {
           supabaseEnabled={!!supabase}
           uploadImageFile={uploadImageRemote}
           onLogin={async (email, password) => {
-            if (!supabase) { sessionStorage.setItem('taqs_admin_session','1'); setAdminSession({ demo: true }); return }
+            if (!supabase) throw new Error('Supabase غير مفعّل')
             const { error } = await supabase.auth.signInWithPassword({ email, password })
             if (error) throw error
-            sessionStorage.setItem('taqs_admin_session','1')
+            const ok = await isAdminAllowed()
+            if (!ok) {
+              await signOutAuth()
+              setAdminSession(null)
+              setAdminAllowed(false)
+              throw new Error(isAr ? 'هذا البريد غير مصرّح له بالدخول إلى لوحة الإدارة' : 'This account is not allowed in the admin panel')
+            }
+            setAdminAllowed(true)
+          }}
+          onForgotPassword={async (email) => {
+            if (!supabase) throw new Error('Supabase غير مفعّل')
+            await sendPasswordReset(email)
           }}
           onLogout={async () => {
             sessionStorage.removeItem('taqs_admin_session')
             if (supabase) await signOutAuth()
             setAdminSession(null)
-            setCustomerSession(null)
           }}
           bookings={bookings} updateBooking={updateBooking} deleteBooking={deleteBooking}
           services={services} upsertService={upsertService} resetServices={resetServices}
@@ -590,7 +584,7 @@ export default function App() {
 
       <Footer t={t} isAr={isAr} onNav={goHome} onAdmin={goAdmin} settings={settings} />
       {route === 'home' && <MobileTabBar t={t} isAr={isAr} onNav={goHome} onBook={() => goHome('booking')} onAccount={() => user ? goHome('booking') : setShowLogin(true)} user={user} />}
-      {showLogin && <LoginModal isAr={isAr} onClose={() => setShowLogin(false)} onLogin={(u)=>{ setUser(u); setShowLogin(false) }} />}
+      {showLogin && <LoginModal isAr={isAr} onClose={() => setShowLogin(false)} onSendOtp={sendWhatsappOtp} onVerifyOtp={verifyWhatsappOtp} onLogin={(u)=>{ setUser(u); saveLS('taqs_user', u); setShowLogin(false) }} />}
       {lightbox && <Lightbox item={lightbox} onClose={() => setLightbox(null)} t={t} />}
     </div>
   )
@@ -1287,33 +1281,75 @@ function MobileTabBar({ t, isAr, onNav, onBook, onAccount, user }) {
   )
 }
 
-/* ---------- Login Modal ---------- */
-function LoginModal({ isAr, onClose, onLogin }) {
+/* ---------- Login Modal (WhatsApp OTP) ---------- */
+function LoginModal({ isAr, onClose, onSendOtp, onVerifyOtp, onLogin }) {
+  const [step, setStep] = useState('details')
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [code, setCode] = useState('')
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
   useEffect(() => { const onKey = (e) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
-  const submit = (e) => {
-    e.preventDefault()
+
+  const send = async (e) => {
+    e.preventDefault(); setErr('')
     if (!name.trim()) { setErr(isAr ? 'اكتب اسمك' : 'Enter your name'); return }
-    if (!/^(05|5|\+?9665)\d{7,8}$/.test(phone.replace(/\s/g,''))) { setErr(isAr ? 'أدخل رقم جوال صحيح' : 'Enter a valid phone number'); return }
-    onLogin({ name: name.trim(), phone: phone.trim() })
+    if (!/^(05|5|\+?9665)\d{7,8}$/.test(phone.replace(/\s/g, ''))) { setErr(isAr ? 'أدخل رقم جوال سعودي صحيح' : 'Enter a valid Saudi phone number'); return }
+    setBusy(true)
+    try {
+      await onSendOtp({ name: name.trim(), phone: phone.trim() })
+      setStep('code')
+    } catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إرسال الرمز' : 'Could not send code')) }
+    setBusy(false)
   }
+
+  const verify = async (e) => {
+    e.preventDefault(); setErr('')
+    if (!/^\d{6}$/.test(code.trim())) { setErr(isAr ? 'أدخل الرمز المكوّن من 6 أرقام' : 'Enter the 6-digit code'); return }
+    setBusy(true)
+    try {
+      const res = await onVerifyOtp({ phone: phone.trim(), code: code.trim(), name: name.trim() })
+      onLogin(res?.user || { name: name.trim(), phone: phone.trim() })
+    } catch (ex) { setErr(ex?.message || (isAr ? 'الرمز غير صحيح' : 'Invalid code')) }
+    setBusy(false)
+  }
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="login-modal" onClick={e => e.stopPropagation()}>
         <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="x" size={20} /></button>
-        <div className="login-modal-badge"><Icon name="user" size={22} /></div>
+        <div className="login-modal-badge"><Icon name="wa" size={24} /></div>
         <p className="login-modal-kicker">TAQS CAR CARE</p>
-        <h2 className="login-modal-title">{isAr ? 'تسجيل الدخول' : 'Welcome back'}</h2>
-        <p className="login-modal-desc">{isAr ? 'سجّل بياناتك لتسريع الحجز وتعبئة نموذج الطلب تلقائيًا.' : 'Save your details to auto-fill bookings faster.'}</p>
-        <form className="login-form" onSubmit={submit}>
-          <div className="field"><label>{isAr ? 'الاسم' : 'Name'}</label><input value={name} onChange={e=>{setName(e.target.value);setErr('')}} placeholder={isAr?'اسمك':'Your name'} autoFocus /></div>
-          <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" /></div>
-          {err && <p className="form-error">{err}</p>}
-          <button type="submit" className="btn btn-primary btn-block btn-lg">{isAr ? 'دخول' : 'Log in'}</button>
-        </form>
-        <p className="login-modal-note">{isAr ? 'دخول تجريبي محلي للجلسة (بدون كلمة مرور).' : 'Local demo sign-in (no password).'}</p>
+        <h2 className="login-modal-title">{step === 'details'
+          ? (isAr ? 'تسجيل الدخول عبر واتساب' : 'Sign in with WhatsApp')
+          : (isAr ? 'أدخل رمز التحقق' : 'Enter your code')}</h2>
+        <p className="login-modal-desc">{step === 'details'
+          ? (isAr ? 'بوت TAQS CAR CARE يرسل لك رمز تحقق على واتسابك لتعبئة بيانات الحجز تلقائيًا.' : 'The TAQS CAR CARE bot sends a verification code to your WhatsApp to auto-fill your booking.')
+          : (isAr ? 'وصلنا رمز من 6 أرقام على واتساب رقم ' + phone : 'We sent a 6-digit code to WhatsApp number ' + phone)}</p>
+
+        {step === 'details' ? (
+          <form className="login-form" onSubmit={send}>
+            <div className="field"><label>{isAr ? 'الاسم' : 'Name'}</label><input value={name} onChange={e=>{setName(e.target.value);setErr('')}} placeholder={isAr?'اسمك':'Your name'} autoFocus /></div>
+            <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" /></div>
+            {err && <p className="form-error">{err}</p>}
+            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
+              <span>{busy ? '...' : (isAr ? 'إرسال الرمز على واتساب' : 'Send code on WhatsApp')}</span><Icon name="wa" size={18} />
+            </button>
+          </form>
+        ) : (
+          <form className="login-form" onSubmit={verify}>
+            <div className="field"><label>{isAr ? 'رمز التحقق' : 'Verification code'}</label><input value={code} onChange={e=>{setCode(e.target.value);setErr('')}} placeholder="000000" inputMode="numeric" maxLength={6} className="otp-input" autoFocus /></div>
+            {err && <p className="form-error">{err}</p>}
+            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
+              <span>{busy ? '...' : (isAr ? 'تأكيد ودخول' : 'Verify & sign in')}</span><Icon name="check" size={18} />
+            </button>
+            <div className="auth-gate-links">
+              <button type="button" onClick={async () => { setErr(''); setBusy(true); try { await onSendOtp({ name: name.trim(), phone: phone.trim() }) } catch (ex) { setErr(ex?.message || '') } setBusy(false) }}>{isAr ? 'إعادة إرسال الرمز' : 'Resend code'}</button>
+              <button type="button" onClick={() => { setStep('details'); setCode(''); setErr('') }}>{isAr ? 'تعديل الرقم' : 'Change number'}</button>
+            </div>
+          </form>
+        )}
+        <p className="login-modal-note">{isAr ? 'تصفح الموقع والحجز متاح للجميع بدون تسجيل — الدخول اختياري لتسريع الحجز.' : 'Browsing and booking are open to everyone — signing in is optional.'}</p>
       </div>
     </div>
   )
@@ -1345,13 +1381,60 @@ function Lightbox({ item, onClose, t }) {
   )
 }
 
+/* ---------- Password Recovery (Supabase recovery session) ---------- */
+function ResetPasswordView({ isAr, onUpdate, onDone }) {
+  const [pass, setPass] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [err, setErr] = useState('')
+  const [ok, setOk] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e) => {
+    e.preventDefault(); setErr(''); setOk('')
+    if (pass.length < 6) { setErr(isAr ? 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' : 'Password must be at least 6 characters'); return }
+    if (pass !== confirm) { setErr(isAr ? 'كلمتا المرور غير متطابقتين' : 'Passwords do not match'); return }
+    setBusy(true)
+    try {
+      await onUpdate(pass)
+      setOk(isAr ? 'تم تحديث كلمة المرور بنجاح. سجّل الدخول الآن بكلمة المرور الجديدة.' : 'Password updated successfully. Sign in with your new password.')
+      setTimeout(onDone, 2200)
+    } catch (ex) { setErr(ex?.message || (isAr ? 'تعذر تحديث كلمة المرور — قد يكون الرابط منتهيًا' : 'Could not update password — the link may have expired')) }
+    setBusy(false)
+  }
+
+  return (
+    <main className="admin-page">
+      <div className="container admin-login-wrap">
+        <form className="admin-login-card" onSubmit={submit}>
+          <div className="admin-login-icon"><Icon name="shield" size={24} /></div>
+          <h1>{isAr ? 'تعيين كلمة مرور جديدة' : 'Set a new password'}</h1>
+          <p>{isAr ? 'أدخل كلمة مرور قوية جديدة لحساب الإدارة في TAQS CAR CARE.' : 'Choose a strong new password for your TAQS CAR CARE admin account.'}</p>
+          <div className="field">
+            <label>{isAr ? 'كلمة المرور الجديدة' : 'New password'}</label>
+            <input type="password" value={pass} onChange={e => { setPass(e.target.value); setErr('') }} placeholder="••••••••" autoComplete="new-password" autoFocus />
+          </div>
+          <div className="field">
+            <label>{isAr ? 'تأكيد كلمة المرور' : 'Confirm password'}</label>
+            <input type="password" value={confirm} onChange={e => { setConfirm(e.target.value); setErr('') }} placeholder="••••••••" autoComplete="new-password" />
+            {err && <span className="field-error">{err}</span>}
+            {ok && <span className="field-success">{ok}</span>}
+          </div>
+          <button type="submit" disabled={busy} className="btn btn-primary btn-block">{busy ? '...' : (isAr ? 'حفظ كلمة المرور' : 'Save password')}</button>
+        </form>
+      </div>
+    </main>
+  )
+}
+
 /* ---------- Admin ---------- */
-function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, onLogin, onLogout, bookings, updateBooking, deleteBooking, services, upsertService, resetServices, galleryItems, setGalleryItems, settings, setSettings, offers, setOffers }) {
+function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, onLogin, onLogout, onForgotPassword, bookings, updateBooking, deleteBooking, services, upsertService, resetServices, galleryItems, setGalleryItems, settings, setSettings, offers, setOffers }) {
   const a = t.admin
   const [email, setEmail] = useState('')
   const [pass, setPass] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [forgotMode, setForgotMode] = useState(false)
+  const [forgotDone, setForgotDone] = useState('')
   const [tab, setTab] = useState('bookings')
   const [saved, setSaved] = useState('')
   const [draftServices, setDraftServices] = useState({})
@@ -1370,32 +1453,59 @@ function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, on
     return (
       <main className="admin-page">
         <div className="container admin-login-wrap">
-          <form className="admin-login-card" onSubmit={async (e)=>{
-            e.preventDefault(); setErr(''); setBusy(true)
-            try {
-              if (supabaseEnabled) await onLogin(email.trim(), pass)
-              else if (pass === ADMIN_PASSWORD) await onLogin()
-              else { setErr(a.wrong); setBusy(false); return }
-            } catch (err) { setErr(err?.message || a.wrong) }
-            setBusy(false)
-          }}>
-            <div className="admin-login-icon"><Icon name="shield" size={24} /></div>
-            <h1>{a.loginTitle}</h1>
-            <p>{a.loginDesc}</p>
-            {supabaseEnabled && (
+          {forgotMode ? (
+            <form className="admin-login-card" onSubmit={async (e) => {
+              e.preventDefault(); setErr(''); setForgotDone(''); setBusy(true)
+              try {
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+                  setErr(isAr ? 'أدخل بريدًا إلكترونيًا صحيحًا' : 'Enter a valid email'); setBusy(false); return
+                }
+                await onForgotPassword(email.trim())
+                setForgotDone(isAr ? 'أرسلنا رابط استعادة كلمة المرور إلى بريدك الإلكتروني. تحقق من صندوق الوارد ورسائل البريد غير المرغوبة.' : 'We sent a password recovery link to your email. Check your inbox and spam folder.')
+              } catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إرسال رابط الاستعادة' : 'Could not send recovery link')) }
+              setBusy(false)
+            }}>
+              <div className="admin-login-icon"><Icon name="shield" size={24} /></div>
+              <h1>{isAr ? 'استعادة كلمة المرور' : 'Reset password'}</h1>
+              <p>{isAr ? 'أدخل البريد الإلكتروني المسجّل لحساب الإدارة وسنرسل لك رابط تعيين كلمة مرور جديدة.' : 'Enter your admin email and we will send a link to set a new password.'}</p>
+              <div className="field">
+                <label>{isAr ? 'البريد الإلكتروني' : 'Email'}</label>
+                <input type="email" value={email} onChange={e => { setEmail(e.target.value); setErr(''); setForgotDone('') }} placeholder="admin@example.com" autoComplete="email" />
+                {err && <span className="field-error">{err}</span>}
+                {forgotDone && <span className="field-success">{forgotDone}</span>}
+              </div>
+              <button type="submit" disabled={busy} className="btn btn-primary btn-block">{busy ? '...' : (isAr ? 'إرسال رابط الاستعادة' : 'Send recovery link')}</button>
+              <div className="auth-gate-links">
+                <button type="button" onClick={() => { setForgotMode(false); setErr(''); setForgotDone('') }}>{isAr ? 'العودة لتسجيل الدخول' : 'Back to sign in'}</button>
+              </div>
+            </form>
+          ) : (
+            <form className="admin-login-card" onSubmit={async (e)=>{
+              e.preventDefault(); setErr(''); setBusy(true)
+              try {
+                if (!supabaseEnabled) throw new Error(isAr ? 'الربط بـ Supabase غير مفعّل' : 'Supabase is not configured')
+                await onLogin(email.trim(), pass)
+              } catch (err) { setErr(err?.message || a.wrong) }
+              setBusy(false)
+            }}>
+              <div className="admin-login-icon"><Icon name="shield" size={24} /></div>
+              <h1>{a.loginTitle}</h1>
+              <p>{a.loginDesc}</p>
               <div className="field">
                 <label>{isAr ? 'الإيميل' : 'Email'}</label>
                 <input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com" autoComplete="username" />
               </div>
-            )}
-            <div className="field">
-              <label>{supabaseEnabled ? a.password : a.password}</label>
-              <input type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
-              {err && <span className="field-error">{err}</span>}
-            </div>
-            <button type="submit" disabled={busy} className="btn btn-primary btn-block">{busy ? '...' : a.loginBtn}</button>
-            {!supabaseEnabled && <p className="admin-hint">{isAr ? 'كلمة المرور التجريبية: taqs2027' : 'Demo password: taqs2027'}</p>}
-          </form>
+              <div className="field">
+                <label>{a.password}</label>
+                <input type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
+                {err && <span className="field-error">{err}</span>}
+              </div>
+              <button type="submit" disabled={busy} className="btn btn-primary btn-block">{busy ? '...' : a.loginBtn}</button>
+              <div className="auth-gate-links">
+                <button type="button" onClick={() => { setForgotMode(true); setErr(''); setForgotDone('') }}>{isAr ? 'نسيت كلمة المرور؟' : 'Forgot password?'}</button>
+              </div>
+            </form>
+          )}
         </div>
       </main>
     )

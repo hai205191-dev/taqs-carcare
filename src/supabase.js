@@ -82,31 +82,51 @@ export async function uploadImage(file) {
   } catch (e) { console.warn('TAQS: uploadImage', e); return null }
 }
 
-/* ---------- Customer email OTP ---------- */
-export async function sendEmailOtp(email) {
+/* ---------- WhatsApp OTP via Edge Function ---------- */
+async function callOtpFunction(body) {
   if (!supabase) throw new Error('Supabase not configured')
-  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: true } })
-  if (error) throw error
-  return true
-}
-
-export async function verifyEmailOtp(email, token) {
-  if (!supabase) throw new Error('Supabase not configured')
-  const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' })
-  if (error) throw error
+  const { data, error } = await supabase.functions.invoke('whatsapp-otp', { body })
+  if (error) throw new Error(error.message || 'OTP request failed')
+  if (data?.error) throw new Error(data.error)
   return data
 }
 
-export async function saveCustomerProfile({ name, phone, email }) {
-  if (!supabase) return
-  try {
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return
-    await supabase.from('taqs_profiles').upsert({ user_id: user.id, name: name || '', phone: phone || '', email: email || user.email || '' })
-  } catch (e) { console.warn('TAQS: saveCustomerProfile', e) }
+export async function sendWhatsappOtp({ name, phone }) {
+  return callOtpFunction({ action: 'send', name, phone })
+}
+
+export async function verifyWhatsappOtp({ phone, code, name }) {
+  return callOtpFunction({ action: 'verify', phone, code, name })
 }
 
 export async function signOutAuth() {
   if (!supabase) return
   try { await supabase.auth.signOut() } catch (e) { console.warn('TAQS: signOut', e) }
+}
+
+/* ---------- Admin allowlist (server-side check via security definer RPC) ---------- */
+export async function isAdminAllowed() {
+  if (!supabase) return false
+  try {
+    const { data, error } = await supabase.rpc('is_taqs_admin')
+    if (error) { console.warn('TAQS: is_taqs_admin', error.message); return false }
+    return data === true
+  } catch (e) { console.warn('TAQS: is_taqs_admin', e); return false }
+}
+
+/* ---------- Admin password recovery ---------- */
+export async function sendPasswordReset(email) {
+  if (!supabase) throw new Error('Supabase غير مفعّل')
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.origin + window.location.pathname,
+  })
+  if (error) throw error
+  return true
+}
+
+export async function updatePassword(newPassword) {
+  if (!supabase) throw new Error('Supabase غير مفعّل')
+  const { error } = await supabase.auth.updateUser({ password: newPassword })
+  if (error) throw error
+  return true
 }
