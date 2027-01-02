@@ -104,6 +104,38 @@ export async function signOutAuth() {
   try { await supabase.auth.signOut() } catch (e) { console.warn('TAQS: signOut', e) }
 }
 
+/* ---------- Customer email + password auth ---------- */
+export async function signInCustomer(email, password) {
+  if (!supabase) throw new Error('Supabase غير مفعّل')
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+  if (error) throw error
+  return data.user
+}
+
+export async function signUpCustomer({ email, password, name, phone }) {
+  if (!supabase) throw new Error('Supabase غير مفعّل')
+  const { data, error } = await supabase.auth.signUp({
+    email, password,
+    options: { data: { name: name || '', phone: phone || '' } },
+  })
+  if (error) throw error
+  if (data.user) {
+    try { await supabase.from('taqs_profiles').upsert({ user_id: data.user.id, name: name || '', phone: phone || '', email }) } catch (e) { console.warn('TAQS: profile', e) }
+  }
+  return data
+}
+
+export async function loadCustomerProfile() {
+  if (!supabase) return null
+  try {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return null
+    const { data } = await supabase.from('taqs_profiles').select('name,phone,email').eq('user_id', user.id).maybeSingle()
+    if (data) return { name: data.name || user.email?.split('@')[0] || '', phone: data.phone || '', email: data.email || user.email || '' }
+    return { name: user.user_metadata?.name || user.email?.split('@')[0] || '', phone: user.user_metadata?.phone || '', email: user.email || '' }
+  } catch (e) { console.warn('TAQS: loadCustomerProfile', e); return null }
+}
+
 /* ---------- Admin allowlist (server-side check via security definer RPC) ---------- */
 export async function isAdminAllowed() {
   if (!supabase) return false

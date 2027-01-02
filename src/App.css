@@ -2237,3 +2237,9 @@ html[dir="rtl"] .lightbox-close { left: auto; right: 18px; }
 
 .auth-gate-actions{display:flex;flex-direction:column;gap:12px}
 .auth-gate-actions .btn{justify-content:center}
+
+/* Login modal tabs + mobile login button */
+.auth-tabs{display:flex;gap:6px;padding:5px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:999px;margin-bottom:20px}
+.auth-tab{flex:1;border:0;background:transparent;color:#aeb9b3;font:inherit;font-size:14px;font-weight:700;padding:10px 12px;border-radius:999px;cursor:pointer;transition:.2s}
+.auth-tab.active{background:rgba(47,185,122,.16);color:#eafff5;box-shadow:inset 0 0 0 1px rgba(47,185,122,.35)}
+@media(max-width:640px){.login-btn{min-width:44px;padding:10px 11px}.login-btn span{display:none}}
