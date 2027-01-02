@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect, useRef, useMemo } from 'react'
 import './App.css'
-import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendWhatsappOtp, verifyWhatsappOtp, signOutAuth, isAdminAllowed, sendPasswordReset, updatePassword, signInCustomer, signUpCustomer, loadCustomerProfile } from './supabase'
+import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendWhatsappOtp, verifyWhatsappOtp, signOutAuth, isAdminAllowed, sendPasswordReset, updatePassword, registerCustomer, resetCustomerPassword, signInCustomerByPhone } from './supabase'
 
 /* ============================================
    TAQS CAR CARE - Premium Experience
@@ -584,25 +584,13 @@ export default function App() {
 
       <Footer t={t} isAr={isAr} onNav={goHome} onAdmin={goAdmin} settings={settings} />
       {route === 'home' && <MobileTabBar t={t} isAr={isAr} onNav={goHome} onBook={() => goHome('booking')} onAccount={() => user ? goHome('booking') : setShowLogin(true)} user={user} />}
-      {showLogin && <LoginModal isAr={isAr} onClose={() => setShowLogin(false)}
+      {showLogin && <CustomerAuthModal isAr={isAr} onClose={() => setShowLogin(false)}
         onSendOtp={sendWhatsappOtp} onVerifyOtp={verifyWhatsappOtp}
-        onPasswordLogin={async (email, password) => {
-          await signInCustomer(email, password)
-          const prof = await loadCustomerProfile()
-          const u = { name: prof?.name || email.split('@')[0], phone: prof?.phone || '', email }
+        onRegister={registerCustomer} onResetPassword={resetCustomerPassword}
+        onSignIn={async (phone, password) => {
+          const u = await signInCustomerByPhone(phone, password)
           setUser(u); saveLS('taqs_user', u); setShowLogin(false)
-        }}
-        onPasswordRegister={async (email, password, name, phone) => {
-          const res = await signUpCustomer({ email, password, name, phone })
-          if (!res.session) {
-            return { needsConfirm: true }
-          }
-          const u = { name: name || email.split('@')[0], phone: phone || '', email }
-          setUser(u); saveLS('taqs_user', u); setShowLogin(false)
-          return { needsConfirm: false }
-        }}
-        onSendReset={sendPasswordReset}
-        onLogin={(u)=>{ setUser(u); saveLS('taqs_user', u); setShowLogin(false) }} />}
+        }} />}
       {lightbox && <Lightbox item={lightbox} onClose={() => setLightbox(null)} t={t} />}
     </div>
   )
@@ -1299,130 +1287,161 @@ function MobileTabBar({ t, isAr, onNav, onBook, onAccount, user }) {
   )
 }
 
-/* ---------- Login Modal (Email/Password + WhatsApp OTP) ---------- */
-function LoginModal({ isAr, onClose, onSendOtp, onVerifyOtp, onPasswordLogin, onPasswordRegister, onSendReset, onLogin }) {
-  const [tab, setTab] = useState('password')
-  const [pwMode, setPwMode] = useState('login') // login | register | forgot
-  const [step, setStep] = useState('details')
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+/* ---------- Customer Auth Modal (Phone + WhatsApp OTP + Password) ---------- */
+function CustomerAuthModal({ isAr, onClose, onSendOtp, onVerifyOtp, onRegister, onResetPassword, onSignIn }) {
+  const [mode, setMode] = useState('login') // login | register | reset
+  const [step, setStep] = useState('form')  // form | phone | code | password
   const [phone, setPhone] = useState('')
+  const [name, setName] = useState('')
   const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => { const onKey = (e) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
 
-  const switchTab = (t) => { setTab(t); setErr(''); setOk('') }
-  const switchPwMode = (m) => { setPwMode(m); setErr(''); setOk('') }
+  const go = (m, s) => { setMode(m); setStep(s); setErr(''); setOk(''); setCode(''); setPassword(''); setConfirm('') }
+  const validPhone = () => /^(05|5|\+?9665)\d{7,8}$/.test(phone.replace(/\s/g, ''))
+  const purpose = mode === 'reset' ? 'reset' : 'register'
 
-  const pwSubmit = async (e) => {
+  const submitLogin = async (e) => {
     e.preventDefault(); setErr(''); setOk('')
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setErr(isAr ? 'أدخل بريدًا إلكترونيًا صحيحًا' : 'Enter a valid email'); return }
-    if (pwMode === 'forgot') {
-      setBusy(true)
-      try { await onSendReset(email.trim()); setOk(isAr ? 'أرسلنا رابط استعادة كلمة المرور إلى بريدك.' : 'We sent a password recovery link to your email.') }
-      catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إرسال الرابط' : 'Could not send link')) }
-      setBusy(false); return
-    }
-    if (password.length < 6) { setErr(isAr ? 'كلمة المرور 6 أحرف على الأقل' : 'Password must be at least 6 characters'); return }
-    if (pwMode === 'register' && !name.trim()) { setErr(isAr ? 'اكتب اسمك' : 'Enter your name'); return }
+    if (!validPhone()) { setErr(isAr ? 'أدخل رقم جوال سعودي صحيح' : 'Enter a valid Saudi phone number'); return }
+    if (!password) { setErr(isAr ? 'أدخل كلمة المرور' : 'Enter your password'); return }
     setBusy(true)
-    try {
-      if (pwMode === 'login') await onPasswordLogin(email.trim(), password)
-      else {
-        const res = await onPasswordRegister(email.trim(), password, name.trim(), phone.trim())
-        if (res?.needsConfirm) setOk(isAr ? 'تم إنشاء الحساب! تحقق من بريدك لتأكيده ثم سجّل الدخول.' : 'Account created! Confirm your email then sign in.')
-      }
-    } catch (ex) { setErr(ex?.message || (isAr ? 'تعذر تسجيل الدخول' : 'Sign in failed')) }
+    try { await onSignIn(phone.trim(), password) }
+    catch (ex) { setErr(ex?.message || (isAr ? 'تعذر تسجيل الدخول' : 'Sign in failed')) }
     setBusy(false)
   }
 
-  const send = async (e) => {
-    e.preventDefault(); setErr('')
-    if (!name.trim()) { setErr(isAr ? 'اكتب اسمك' : 'Enter your name'); return }
-    if (!/^(05|5|\+?9665)\d{7,8}$/.test(phone.replace(/\s/g, ''))) { setErr(isAr ? 'أدخل رقم جوال سعودي صحيح' : 'Enter a valid Saudi phone number'); return }
+  const submitPhone = async (e) => {
+    e.preventDefault(); setErr(''); setOk('')
+    if (!validPhone()) { setErr(isAr ? 'أدخل رقم جوال سعودي صحيح (05XXXXXXXX)' : 'Enter a valid Saudi phone number'); return }
     setBusy(true)
-    try { await onSendOtp({ name: name.trim(), phone: phone.trim() }); setStep('code') }
+    try { await onSendOtp({ phone: phone.trim(), purpose }); setStep('code') }
     catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إرسال الرمز' : 'Could not send code')) }
     setBusy(false)
   }
 
-  const verify = async (e) => {
-    e.preventDefault(); setErr('')
+  const submitCode = async (e) => {
+    e.preventDefault(); setErr(''); setOk('')
     if (!/^\d{6}$/.test(code.trim())) { setErr(isAr ? 'أدخل الرمز المكوّن من 6 أرقام' : 'Enter the 6-digit code'); return }
     setBusy(true)
     try {
-      const res = await onVerifyOtp({ phone: phone.trim(), code: code.trim(), name: name.trim() })
-      onLogin(res?.user || { name: name.trim(), phone: phone.trim() })
+      const res = await onVerifyOtp({ phone: phone.trim(), code: code.trim(), purpose })
+      if (mode === 'register' && res?.exists) {
+        setErr(isAr ? 'هذا الرقم مسجّل مسبقًا — سجّل الدخول بكلمة المرور.' : 'This number already has an account — sign in with your password.')
+        setBusy(false); return
+      }
+      if (mode === 'reset' && !res?.exists) {
+        setErr(isAr ? 'لا يوجد حساب لهذا الرقم.' : 'No account found for this number.')
+        setBusy(false); return
+      }
+      if (mode === 'register' && res?.name) setName(res.name)
+      setStep('password')
     } catch (ex) { setErr(ex?.message || (isAr ? 'الرمز غير صحيح' : 'Invalid code')) }
     setBusy(false)
   }
+
+  const submitPassword = async (e) => {
+    e.preventDefault(); setErr(''); setOk('')
+    if (mode === 'register' && !name.trim()) { setErr(isAr ? 'أدخل اسمك' : 'Enter your name'); return }
+    if (password.length < 6) { setErr(isAr ? 'كلمة المرور 6 أحرف على الأقل' : 'Password must be at least 6 characters'); return }
+    if (password !== confirm) { setErr(isAr ? 'كلمتا المرور غير متطابقتين' : 'Passwords do not match'); return }
+    setBusy(true)
+    try {
+      if (mode === 'register') {
+        await onRegister({ phone: phone.trim(), name: name.trim(), password })
+        await onSignIn(phone.trim(), password)
+      } else {
+        await onResetPassword({ phone: phone.trim(), password })
+        go('login', 'form')
+        setOk(isAr ? 'تم تحديث كلمة المرور بنجاح، سجّل الدخول الآن.' : 'Password updated. Sign in now.')
+      }
+    } catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إكمال العملية' : 'Could not complete')) }
+    setBusy(false)
+  }
+
+  const title = mode === 'login'
+    ? (isAr ? 'تسجيل الدخول' : 'Sign in')
+    : mode === 'register'
+      ? (step === 'phone' ? (isAr ? 'إنشاء حساب جديد' : 'Create account') : step === 'code' ? (isAr ? 'رمز واتساب' : 'WhatsApp code') : (isAr ? 'أنشئ كلمة المرور' : 'Create password'))
+      : (step === 'phone' ? (isAr ? 'استعادة كلمة المرور' : 'Reset password') : step === 'code' ? (isAr ? 'رمز واتساب' : 'WhatsApp code') : (isAr ? 'كلمة مرور جديدة' : 'New password'))
+
+  const desc = mode === 'login'
+    ? (isAr ? 'أدخل رقم جوالك وكلمة المرور للدخول.' : 'Enter your phone number and password to sign in.')
+    : step === 'phone'
+      ? (isAr ? 'أدخل رقم جوالك السعودي وسنرسل رمز تحقق من 6 أرقام عبر واتساب TAQS CAR CARE.' : 'Enter your Saudi mobile number and we will send a 6-digit code via TAQS CAR CARE WhatsApp.')
+      : step === 'code'
+        ? (isAr ? 'أرسلنا رمزًا من 6 أرقام على واتساب رقم ' + phone : 'We sent a 6-digit code to WhatsApp number ' + phone)
+        : (isAr ? 'احمِ حسابك بكلمة مرور قوية.' : 'Protect your account with a strong password.')
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
       <div className="login-modal" onClick={e => e.stopPropagation()}>
         <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="x" size={20} /></button>
-        <div className="login-modal-badge"><Icon name={tab === 'password' ? 'user' : 'wa'} size={24} /></div>
+        <div className="login-modal-badge"><Icon name={mode === 'login' ? 'user' : 'wa'} size={24} /></div>
         <p className="login-modal-kicker">TAQS CAR CARE</p>
-        <h2 className="login-modal-title">{tab === 'password'
-          ? (pwMode === 'login' ? (isAr ? 'تسجيل الدخول' : 'Sign in') : pwMode === 'register' ? (isAr ? 'إنشاء حساب' : 'Create account') : (isAr ? 'استعادة كلمة المرور' : 'Reset password'))
-          : (step === 'details' ? (isAr ? 'دخول عبر واتساب' : 'Sign in with WhatsApp') : (isAr ? 'أدخل رمز التحقق' : 'Enter your code'))}</h2>
-        <p className="login-modal-desc">{tab === 'password'
-          ? (isAr ? 'سجّل دخولك بحسابك لتعبئة بيانات الحجز تلقائيًا.' : 'Sign in to auto-fill your booking details.')
-          : (step === 'details' ? (isAr ? 'بوت TAQS CAR CARE يرسل لك رمز تحقق على واتسابك.' : 'The TAQS CAR CARE bot sends a code to your WhatsApp.') : (isAr ? 'وصلنا رمز من 6 أرقام على واتساب رقم ' + phone : 'We sent a 6-digit code to WhatsApp number ' + phone))}</p>
+        <h2 className="login-modal-title">{title}</h2>
+        <p className="login-modal-desc">{desc}</p>
 
-        <div className="auth-tabs" role="tablist">
-          <button type="button" className={'auth-tab ' + (tab === 'password' ? 'active' : '')} onClick={() => switchTab('password')}>{isAr ? 'البريد وكلمة المرور' : 'Email & password'}</button>
-          <button type="button" className={'auth-tab ' + (tab === 'whatsapp' ? 'active' : '')} onClick={() => switchTab('whatsapp')}>{isAr ? 'واتساب' : 'WhatsApp'}</button>
-        </div>
-
-        {tab === 'password' ? (
-          <form className="login-form" onSubmit={pwSubmit}>
-            {pwMode === 'register' && <div className="field"><label>{isAr ? 'الاسم' : 'Name'}</label><input value={name} onChange={e=>{setName(e.target.value);setErr('')}} placeholder={isAr?'اسمك':'Your name'} /></div>}
-            <div className="field"><label>{isAr ? 'البريد الإلكتروني' : 'Email'}</label><input type="email" value={email} onChange={e=>{setEmail(e.target.value);setErr('');setOk('')}} placeholder="name@example.com" autoComplete="email" autoFocus /></div>
-            {pwMode !== 'forgot' && <div className="field"><label>{isAr ? 'كلمة المرور' : 'Password'}</label><input type="password" value={password} onChange={e=>{setPassword(e.target.value);setErr('')}} placeholder="••••••••" autoComplete={pwMode === 'login' ? 'current-password' : 'new-password'} /></div>}
-            {pwMode === 'register' && <div className="field"><label>{isAr ? 'رقم الجوال (اختياري)' : 'Phone (optional)'}</label><input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="05XXXXXXXX" inputMode="tel" /></div>}
+        {mode === 'login' && (
+          <form className="login-form" onSubmit={submitLogin}>
+            <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" autoComplete="tel" autoFocus /></div>
+            <div className="field"><label>{isAr ? 'كلمة المرور' : 'Password'}</label><input type="password" value={password} onChange={e=>{setPassword(e.target.value);setErr('')}} placeholder="••••••••" autoComplete="current-password" /></div>
             {err && <p className="form-error">{err}</p>}
             {ok && <p className="field-success">{ok}</p>}
             <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-              <span>{busy ? '...' : (pwMode === 'login' ? (isAr ? 'تسجيل الدخول' : 'Sign in') : pwMode === 'register' ? (isAr ? 'إنشاء حساب' : 'Create account') : (isAr ? 'إرسال رابط الاستعادة' : 'Send recovery link'))}</span>
-              <Icon name={isAr ? 'arrowLeft' : 'arrow'} size={18} />
+              <span>{busy ? '...' : (isAr ? 'تسجيل الدخول' : 'Sign in')}</span><Icon name={isAr ? 'arrowLeft' : 'arrow'} size={18} />
             </button>
             <div className="auth-gate-links">
-              {pwMode === 'login' && <button type="button" onClick={() => switchPwMode('forgot')}>{isAr ? 'نسيت كلمة المرور؟' : 'Forgot password?'}</button>}
-              <button type="button" onClick={() => switchPwMode(pwMode === 'login' ? 'register' : 'login')}>
-                {pwMode === 'login' ? (isAr ? 'ما عندك حساب؟ أنشئ حساب' : 'Need an account? Create one') : (isAr ? 'عندك حساب؟ سجّل دخول' : 'Have an account? Sign in')}
-              </button>
+              <button type="button" onClick={() => go('reset', 'phone')}>{isAr ? 'نسيت كلمة المرور؟' : 'Forgot password?'}</button>
+              <button type="button" onClick={() => go('register', 'phone')}>{isAr ? 'إنشاء حساب جديد' : 'Create account'}</button>
             </div>
           </form>
-        ) : (
-          step === 'details' ? (
-            <form className="login-form" onSubmit={send}>
-              <div className="field"><label>{isAr ? 'الاسم' : 'Name'}</label><input value={name} onChange={e=>{setName(e.target.value);setErr('')}} placeholder={isAr?'اسمك':'Your name'} autoFocus /></div>
-              <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" /></div>
-              {err && <p className="form-error">{err}</p>}
-              <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-                <span>{busy ? '...' : (isAr ? 'إرسال الرمز على واتساب' : 'Send code on WhatsApp')}</span><Icon name="wa" size={18} />
-              </button>
-              <p className="login-modal-note">{isAr ? 'ملاحظة: بوت الواتساب يحتاج تفعيل بيانات الإرسال في Supabase أولًا. حتى ذلك الحين استخدم «البريد وكلمة المرور».' : 'Note: the WhatsApp bot needs sending credentials activated in Supabase first. Until then, use "Email & password".'}</p>
-            </form>
-          ) : (
-            <form className="login-form" onSubmit={verify}>
-              <div className="field"><label>{isAr ? 'رمز التحقق' : 'Verification code'}</label><input value={code} onChange={e=>{setCode(e.target.value);setErr('')}} placeholder="000000" inputMode="numeric" maxLength={6} className="otp-input" autoFocus /></div>
-              {err && <p className="form-error">{err}</p>}
-              <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-                <span>{busy ? '...' : (isAr ? 'تأكيد ودخول' : 'Verify & sign in')}</span><Icon name="check" size={18} />
-              </button>
-              <div className="auth-gate-links">
-                <button type="button" onClick={async () => { setErr(''); setBusy(true); try { await onSendOtp({ name: name.trim(), phone: phone.trim() }) } catch (ex) { setErr(ex?.message || '') } setBusy(false) }}>{isAr ? 'إعادة إرسال الرمز' : 'Resend code'}</button>
-                <button type="button" onClick={() => { setStep('details'); setCode(''); setErr('') }}>{isAr ? 'تعديل الرقم' : 'Change number'}</button>
-              </div>
-            </form>
-          )
         )}
-        <p className="login-modal-note">{isAr ? 'تصفح الموقع والحجز متاح للجميع بدون تسجيل — الدخول اختياري لتسريع الحجز.' : 'Browsing and booking are open to everyone — signing in is optional.'}</p>
+
+        {mode !== 'login' && step === 'phone' && (
+          <form className="login-form" onSubmit={submitPhone}>
+            <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" autoComplete="tel" autoFocus /></div>
+            {err && <p className="form-error">{err}</p>}
+            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
+              <span>{busy ? '...' : (isAr ? 'إرسال الرمز عبر واتساب' : 'Send code via WhatsApp')}</span><Icon name="wa" size={18} />
+            </button>
+            <div className="auth-gate-links">
+              <button type="button" onClick={() => go('login', 'form')}>{isAr ? 'عندك حساب؟ سجّل دخول' : 'Have an account? Sign in'}</button>
+            </div>
+          </form>
+        )}
+
+        {mode !== 'login' && step === 'code' && (
+          <form className="login-form" onSubmit={submitCode}>
+            <div className="field"><label>{isAr ? 'رمز التحقق' : 'Verification code'}</label><input value={code} onChange={e=>{setCode(e.target.value);setErr('')}} placeholder="000000" inputMode="numeric" maxLength={6} className="otp-input" autoFocus /></div>
+            {err && <p className="form-error">{err}</p>}
+            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
+              <span>{busy ? '...' : (isAr ? 'تأكيد الرمز' : 'Verify code')}</span><Icon name="check" size={18} />
+            </button>
+            <div className="auth-gate-links">
+              <button type="button" onClick={async () => { setErr(''); setBusy(true); try { await onSendOtp({ phone: phone.trim(), purpose }) } catch (ex) { setErr(ex?.message || '') } setBusy(false) }}>{isAr ? 'إعادة إرسال الرمز' : 'Resend code'}</button>
+              <button type="button" onClick={() => { setStep('phone'); setCode(''); setErr('') }}>{isAr ? 'تعديل الرقم' : 'Change number'}</button>
+            </div>
+          </form>
+        )}
+
+        {mode !== 'login' && step === 'password' && (
+          <form className="login-form" onSubmit={submitPassword}>
+            {mode === 'register' && <div className="field"><label>{isAr ? 'الاسم' : 'Name'}</label><input value={name} onChange={e=>{setName(e.target.value);setErr('')}} placeholder={isAr ? 'اسمك' : 'Your name'} autoFocus /></div>}
+            <div className="field"><label>{mode === 'reset' ? (isAr ? 'كلمة المرور الجديدة' : 'New password') : (isAr ? 'كلمة المرور' : 'Password')}</label><input type="password" value={password} onChange={e=>{setPassword(e.target.value);setErr('')}} placeholder="••••••••" autoComplete="new-password" autoFocus={mode === 'reset'} /></div>
+            <div className="field"><label>{isAr ? 'تأكيد كلمة المرور' : 'Confirm password'}</label><input type="password" value={confirm} onChange={e=>{setConfirm(e.target.value);setErr('')}} placeholder="••••••••" autoComplete="new-password" /></div>
+            {err && <p className="form-error">{err}</p>}
+            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
+              <span>{busy ? '...' : (mode === 'register' ? (isAr ? 'إنشاء الحساب ودخول' : 'Create account & sign in') : (isAr ? 'حفظ كلمة المرور' : 'Save password'))}</span><Icon name="check" size={18} />
+            </button>
+          </form>
+        )}
+
+        <p className="login-modal-note">{isAr ? 'تصفح الموقع والحجز متاح للجميع بدون تسجيل — حسابك لتسهيل الحجز فقط، وصلاحياته منفصلة عن الإدارة.' : 'Browsing and booking are open to everyone — your account is for faster booking only and is separate from admin access.'}</p>
       </div>
     </div>
   )

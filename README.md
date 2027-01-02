@@ -20,14 +20,16 @@ npm run build
 ```sql
 insert into public.taqs_admins (email) values ('your-admin-email@example.com') on conflict do nothing;
 ```
-4. Admin panel: `#/admin` — email + password, with «نسيت كلمة المرور؟» password recovery via Supabase Auth.
-5. Only emails in `public.taqs_admins` can access admin data (verified server-side by `public.is_taqs_admin()` RLS + RPC). The `service_role` key is never used in the frontend.
+4. Admin panel: `#/admin` — email + password, with «نسيت كلمة المرور؟» recovery via Supabase Auth email.
+5. Only emails in `public.taqs_admins` can access admin data (verified server-side by `public.is_taqs_admin()` RLS + RPC). No `service_role` key or WhatsApp secrets exist in the frontend.
 
-## WhatsApp OTP bot (optional customer sign-in)
-Customer sign-in is optional — browsing and booking are open to everyone.
-1. Run `supabase-whatsapp-otp.sql` in SQL Editor.
-2. Deploy `supabase/functions/whatsapp-otp/index.ts` as an Edge Function named `whatsapp-otp`.
-3. Set function secrets (Dashboard > Edge Functions > Secrets):
-   - Official branded sender: `WHATSAPP_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` + approved Arabic template `taqs_otp` (body: `رمز تحقق {{1}} من TAQS CAR CARE صالح لـ {{2}} دقائق. لا تشاركه مع أي شخص.`)
-   - Or quick testing bot: `CALLMEBOT_APIKEY`
-4. The bot sends a 6-digit code branded «TAQS CAR CARE» to the customer's WhatsApp; codes are hashed, expire in 5 minutes, and are limited to 5 attempts.
+## Customer auth (Saudi phone + WhatsApp OTP + password)
+1. Run `supabase-whatsapp-otp.sql` in SQL Editor (additive only; never deletes existing data).
+2. In Meta Business Suite, configure **WhatsApp Business Cloud API** and create/approve an Arabic template named `taqs_otp`:
+   `رمز تحقق {{1}} من TAQS CAR CARE صالح لـ {{2}} دقائق. لا تشاركه مع أي شخص.`
+3. Deploy `supabase/functions/whatsapp-otp/index.ts` as an Edge Function named `whatsapp-otp`.
+4. Set Edge Function secrets (**Dashboard > Edge Functions > Secrets**):
+   - `WHATSAPP_TOKEN` — Meta permanent access token
+   - `WHATSAPP_PHONE_NUMBER_ID` — Meta WhatsApp phone number ID
+   - `WHATSAPP_TEMPLATE_NAME` — optional, defaults to `taqs_otp`
+5. Flow: new customer enters Saudi mobile → receives 6-digit WhatsApp code → verifies on server → creates & confirms password → Supabase Auth creates the account with a bcrypt-hashed password and signs them in. Returning customers sign in with mobile + password without OTP. Forgot password uses WhatsApp OTP to set a new password. Customer accounts are isolated from `taqs_admins` by RLS.

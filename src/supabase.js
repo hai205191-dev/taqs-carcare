@@ -82,14 +82,28 @@ export async function uploadImage(file) {
   } catch (e) { console.warn('TAQS: uploadImage', e); return null }
 }
 
-/* ---------- WhatsApp OTP via Edge Function ---------- */
+/* ---------- Customer auth: Saudi phone + WhatsApp OTP + password ---------- */
+export function normalizeSaPhone(raw) {
+  const d = String(raw || '').replace(/\D/g, '')
+  if (/^9665\d{8}$/.test(d)) return d
+  if (/^05\d{8}$/.test(d)) return '966' + d.slice(1)
+  if (/^5\d{8}$/.test(d)) return '966' + d
+  return null
+}
+
+// Deterministic technical email bound to a Saudi phone; never shown to the customer.
+export function phoneToAuthEmail(raw) {
+  const p = normalizeSaPhone(raw)
+  return p ? `${p}@phone.taqs.local` : null
+}
+
 async function callOtpFunction(body) {
-  if (!supabase) throw new Error('Supabase not configured')
+  if (!supabase) throw new Error('Supabase غير مفعّل')
   const { data, error } = await supabase.functions.invoke('whatsapp-otp', { body })
   if (error) {
     const raw = error.message || ''
     if (/Failed to send a request to the Edge Function|FunctionsFetchError|fetch failed/i.test(raw)) {
-      throw new Error('بوت واتساب TAQS غير مفعّل بعد — لازم تنشر دالة whatsapp-otp في Supabase. يمكنك الدخول الآن بالبريد وكلمة المرور.')
+      throw new Error('بوت واتساب TAQS غير مفعّل بعد — لازم تنشر دالة whatsapp-otp وتضبط Secrets في Supabase.')
     }
     throw new Error(raw || 'تعذر الاتصال ببوت واتساب')
   }
@@ -97,38 +111,35 @@ async function callOtpFunction(body) {
   return data
 }
 
-export async function sendWhatsappOtp({ name, phone }) {
-  return callOtpFunction({ action: 'send', name, phone })
+export function sendWhatsappOtp({ phone, purpose = 'register' }) {
+  return callOtpFunction({ action: 'send_code', phone, purpose })
 }
 
-export async function verifyWhatsappOtp({ phone, code, name }) {
-  return callOtpFunction({ action: 'verify', phone, code, name })
+export function verifyWhatsappOtp({ phone, code, purpose = 'register' }) {
+  return callOtpFunction({ action: 'verify_code', phone, code, purpose })
 }
 
-export async function signOutAuth() {
-  if (!supabase) return
-  try { await supabase.auth.signOut() } catch (e) { console.warn('TAQS: signOut', e) }
+export function registerCustomer({ phone, name, password }) {
+  return callOtpFunction({ action: 'register', phone, name, password })
 }
 
-/* ---------- Customer email + password auth ---------- */
-export async function signInCustomer(email, password) {
+export function resetCustomerPassword({ phone, password }) {
+  return callOtpFunction({ action: 'reset_password', phone, password })
+}
+
+// Sign in with phone + password (no OTP needed for returning customers).
+export async function signInCustomerByPhone(phone, password) {
   if (!supabase) throw new Error('Supabase غير مفعّل')
+  const email = phoneToAuthEmail(phone)
+  if (!email) throw new Error('أدخل رقم جوال سعودي صحيح')
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-  if (error) throw error
-  return data.user
-}
-
-export async function signUpCustomer({ email, password, name, phone }) {
-  if (!supabase) throw new Error('Supabase غير مفعّل')
-  const { data, error } = await supabase.auth.signUp({
-    email, password,
-    options: { data: { name: name || '', phone: phone || '' } },
-  })
-  if (error) throw error
-  if (data.user) {
-    try { await supabase.from('taqs_profiles').upsert({ user_id: data.user.id, name: name || '', phone: phone || '', email }) } catch (e) { console.warn('TAQS: profile', e) }
+  if (error) {
+    if (/Invalid login credentials/i.test(error.message)) {
+      throw new Error('رقم الجوال أو كلمة المرور غير صحيح')
+    }
+    throw error
   }
-  return data
+  return { name: data.user?.user_metadata?.name || '', phone: data.user?.user_metadata?.phone || phone, email }
 }
 
 export async function loadCustomerProfile() {
@@ -136,10 +147,16 @@ export async function loadCustomerProfile() {
   try {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return null
-    const { data } = await supabase.from('taqs_profiles').select('name,phone,email').eq('user_id', user.id).maybeSingle()
-    if (data) return { name: data.name || user.email?.split('@')[0] || '', phone: data.phone || '', email: data.email || user.email || '' }
-    return { name: user.user_metadata?.name || user.email?.split('@')[0] || '', phone: user.user_metadata?.phone || '', email: user.email || '' }
+    if (user.user_metadata?.phone) {
+      return { name: user.user_metadata?.name || '', phone: user.user_metadata.phone, email: user.email || '' }
+    }
+    return null
   } catch (e) { console.warn('TAQS: loadCustomerProfile', e); return null }
+}
+
+export async function signOutAuth() {
+  if (!supabase) return
+  try { await supabase.auth.signOut() } catch (e) { console.warn('TAQS: signOut', e) }
 }
 
 /* ---------- Admin allowlist (server-side check via security definer RPC) ---------- */
