@@ -1406,6 +1406,7 @@ function LoginModal({ isAr, onClose, onSendOtp, onVerifyOtp, onPasswordLogin, on
               <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
                 <span>{busy ? '...' : (isAr ? 'إرسال الرمز على واتساب' : 'Send code on WhatsApp')}</span><Icon name="wa" size={18} />
               </button>
+              <p className="login-modal-note">{isAr ? 'ملاحظة: بوت الواتساب يحتاج تفعيل بيانات الإرسال في Supabase أولًا. حتى ذلك الحين استخدم «البريد وكلمة المرور».' : 'Note: the WhatsApp bot needs sending credentials activated in Supabase first. Until then, use "Email & password".'}</p>
             </form>
           ) : (
             <form className="login-form" onSubmit={verify}>

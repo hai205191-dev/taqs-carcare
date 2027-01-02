@@ -86,7 +86,13 @@ export async function uploadImage(file) {
 async function callOtpFunction(body) {
   if (!supabase) throw new Error('Supabase not configured')
   const { data, error } = await supabase.functions.invoke('whatsapp-otp', { body })
-  if (error) throw new Error(error.message || 'OTP request failed')
+  if (error) {
+    const raw = error.message || ''
+    if (/Failed to send a request to the Edge Function|FunctionsFetchError|fetch failed/i.test(raw)) {
+      throw new Error('بوت واتساب TAQS غير مفعّل بعد — لازم تنشر دالة whatsapp-otp في Supabase. يمكنك الدخول الآن بالبريد وكلمة المرور.')
+    }
+    throw new Error(raw || 'تعذر الاتصال ببوت واتساب')
+  }
   if (data?.error) throw new Error(data.error)
   return data
 }
