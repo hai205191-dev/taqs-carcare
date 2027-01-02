@@ -42,8 +42,8 @@ as $$
     where lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
   );
 $$;
-revoke execute on function public.is_taqs_admin() from anon;
-grant execute on function public.is_taqs_admin() to anon, authenticated;
+revoke all on function public.is_taqs_admin() from public, anon;
+grant execute on function public.is_taqs_admin() to authenticated;
 
 alter table public.taqs_state enable row level security;
 alter table public.taqs_bookings enable row level security;

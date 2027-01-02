@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect, useRef, useMemo } from 'react'
 import './App.css'
-import { supabase, loadSharedState, saveSharedState, loadSharedBookings, insertSharedBooking, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, sendWhatsappOtp, verifyWhatsappOtp, signOutAuth, isAdminAllowed, sendPasswordReset, updatePassword, registerCustomer, resetCustomerPassword, signInCustomerByPhone } from './supabase'
+import { supabase, loadSharedState, saveSharedState, loadSharedBookings, patchSharedBooking, removeSharedBooking, uploadImage as uploadImageRemote, submitBooking, isAdminAllowed, sendPasswordReset, updatePassword } from './supabase'
 
 /* ============================================
    TAQS CAR CARE - Premium Experience
@@ -13,7 +13,7 @@ const MAP_EMBED_URL = 'https://www.google.com/maps?q=Riyadh%20Saudi%20Arabia&out
 
 const CONTENT = {
   ar: {
-    nav: { home: 'الرئيسية', services: 'الخدمات', work: 'أعمالنا', booking: 'الحجز', reviews: 'التقييمات', contact: 'التواصل', bookNow: 'احجز الآن', admin: 'الإدارة', login: 'تسجيل الدخول', logout: 'تسجيل الخروج', account: 'حسابي' },
+    nav: { home: 'الرئيسية', services: 'الخدمات', work: 'أعمالنا', booking: 'الحجز', reviews: 'التقييمات', contact: 'التواصل', bookNow: 'احجز الآن', admin: 'الإدارة' },
     hero: {
       label: 'TAQS CAR CARE',
       titleA: 'سيارتك تستحق',
@@ -140,7 +140,7 @@ const CONTENT = {
     },
   },
   en: {
-    nav: { home: 'Home', services: 'Services', work: 'Our Work', booking: 'Booking', reviews: 'Reviews', contact: 'Contact', bookNow: 'Book Now', admin: 'Admin', login: 'Log in', logout: 'Log out', account: 'Account' },
+    nav: { home: 'Home', services: 'Services', work: 'Our Work', booking: 'Booking', reviews: 'Reviews', contact: 'Contact', bookNow: 'Book Now', admin: 'Admin' },
     hero: {
       label: 'TAQS CAR CARE',
       titleA: 'Your car deserves',
@@ -385,8 +385,6 @@ export default function App() {
   const [recoveryMode, setRecoveryMode] = useState(false)
   const [sharedReady, setSharedReady] = useState(!supabase)
   const adminAuthed = !!adminSession && adminAllowed
-  const [user, setUser] = useState(() => loadLS('taqs_user', null))
-  const [showLogin, setShowLogin] = useState(false)
   const [lightbox, setLightbox] = useState(null)
   const [bookingPrefill, setBookingPrefill] = useState({ service: '' })
 
@@ -474,7 +472,6 @@ export default function App() {
   useEffect(() => saveLS('taqs_gallery', galleryItems), [galleryItems])
   useEffect(() => saveLS('taqs_settings', settings), [settings])
   useEffect(() => saveLS('taqs_offers', offers), [offers])
-  useEffect(() => saveLS('taqs_user', user), [user])
 
   const goHome = (sectionId) => {
     if (route !== 'home') { window.location.hash = '#/'; setRoute('home'); setTimeout(() => { if (sectionId) scrollToId(sectionId); else window.scrollTo({top:0,behavior:'smooth'}) }, 70) }
@@ -483,14 +480,11 @@ export default function App() {
   }
   const goAdmin = () => { window.location.hash = '#/admin'; setMenuOpen(false) }
 
-  const addBooking = (b) => {
-    const local = { ...b, id: uid('b'), status: 'pending', createdAt: new Date().toISOString() }
-    setBookings(prev => [local, ...prev])
-    if (supabase) {
-      insertSharedBooking(b).then(saved => {
-        if (saved) setBookings(prev => prev.map(x => x.id === local.id ? saved : x))
-      })
-    }
+  const addBooking = async (payload) => {
+    const saved = await submitBooking(payload)
+    const item = { ...payload, id: saved.code, code: saved.code, status: 'pending', createdAt: saved.createdAt }
+    setBookings(prev => [item, ...prev])
+    return item
   }
   const updateBooking = (id, patch) => {
     setBookings(prev => prev.map(b => b.id === id ? { ...b, ...patch } : b))
@@ -530,10 +524,10 @@ export default function App() {
     <div className="app">
       {loading && <Preloader />}
       <Header t={t} lang={lang} isAr={isAr} scrolled={scrolled} menuOpen={menuOpen} setMenuOpen={setMenuOpen}
-        navItems={navItems} route={route} user={user}
+        navItems={navItems} route={route}
         onLang={() => setLang(l => l === 'ar' ? 'en' : 'ar')}
         onBook={() => goHome('booking')} onAdmin={goAdmin} onLogo={() => goHome('hero')}
-        onLogin={() => setShowLogin(true)} onLogout={async () => { await signOutAuth(); setUser(null); saveLS('taqs_user', null) }} />
+ />
 
       {route === 'admin' ? (
         <AdminView t={t} lang={lang} isAr={isAr}
@@ -575,7 +569,7 @@ export default function App() {
           <ServicesSection t={t} lang={lang} isAr={isAr} services={services} onBook={(id)=>{ setBookingPrefill({service:id}); goHome('booking') }} />
           <OffersSection isAr={isAr} lang={lang} offers={offers} onBook={()=>goHome('booking')} />
           <WorkSection t={t} isAr={isAr} items={galleryItems} onOpen={setLightbox} />
-          <BookingSection t={t} lang={lang} isAr={isAr} services={services} prefill={bookingPrefill} setPrefill={setBookingPrefill} onSubmit={addBooking} user={user} onLoginRequest={()=>setShowLogin(true)} settings={settings} />
+          <BookingSection t={t} lang={lang} isAr={isAr} services={services} prefill={bookingPrefill} setPrefill={setBookingPrefill} onSubmit={addBooking} settings={settings} />
           <ReviewsSection t={t} isAr={isAr} settings={settings} />
           <ContactSection t={t} isAr={isAr} settings={settings} />
           <CtaBanner t={t} onBook={() => goHome('booking')} />
@@ -583,14 +577,7 @@ export default function App() {
       )}
 
       <Footer t={t} isAr={isAr} onNav={goHome} onAdmin={goAdmin} settings={settings} />
-      {route === 'home' && <MobileTabBar t={t} isAr={isAr} onNav={goHome} onBook={() => goHome('booking')} onAccount={() => user ? goHome('booking') : setShowLogin(true)} user={user} />}
-      {showLogin && <CustomerAuthModal isAr={isAr} onClose={() => setShowLogin(false)}
-        onSendOtp={sendWhatsappOtp} onVerifyOtp={verifyWhatsappOtp}
-        onRegister={registerCustomer} onResetPassword={resetCustomerPassword}
-        onSignIn={async (phone, password) => {
-          const u = await signInCustomerByPhone(phone, password)
-          setUser(u); saveLS('taqs_user', u); setShowLogin(false)
-        }} />}
+      {route === 'home' && <MobileTabBar t={t} isAr={isAr} onNav={goHome} onBook={() => goHome('booking')} onContact={() => goHome('contact')} />}
       {lightbox && <Lightbox item={lightbox} onClose={() => setLightbox(null)} t={t} />}
     </div>
   )
@@ -612,7 +599,7 @@ function Preloader() {
 }
 
 /* ---------- Header ---------- */
-function Header({ t, lang, isAr, scrolled, menuOpen, setMenuOpen, navItems, route, user, onLang, onBook, onAdmin, onLogo, onLogin, onLogout }) {
+function Header({ t, lang, isAr, scrolled, menuOpen, setMenuOpen, navItems, route, onLang, onBook, onAdmin, onLogo }) {
   return (
     <header className={`site-header ${scrolled ? 'scrolled' : ''}`}>
       <div className="container header-inner">
@@ -630,10 +617,6 @@ function Header({ t, lang, isAr, scrolled, menuOpen, setMenuOpen, navItems, rout
               <li key={item.id}><button className="nav-link" onClick={item.action}>{item.label}</button></li>
             ))}
             <li className="mobile-only"><button className="nav-link" onClick={onAdmin}>{t.nav.admin}</button></li>
-            <li className="mobile-only">
-              {user ? <button className="nav-link" onClick={() => { onLogout(); setMenuOpen(false) }}>{t.nav.logout}</button>
-                    : <button className="nav-link" onClick={() => { onLogin(); setMenuOpen(false) }}>{t.nav.login}</button>}
-            </li>
           </ul>
           <div className="mobile-nav-cta">
             <button className="btn btn-primary btn-block" onClick={() => { onBook(); setMenuOpen(false) }}>{t.nav.bookNow}</button>
@@ -645,14 +628,6 @@ function Header({ t, lang, isAr, scrolled, menuOpen, setMenuOpen, navItems, rout
             <span className="lang-switch-globe" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.5"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" stroke="currentColor" strokeWidth="1.5"/></svg></span>
             <span>{lang === 'ar' ? 'EN' : 'عربي'}</span>
           </button>
-          {user ? (
-            <button className="user-pill desktop-only" onClick={onLogout} title={t.nav.logout}>
-              <span className="user-pill-avatar">{(user.name || 'U').charAt(0)}</span>
-              <span className="user-pill-name">{user.name.split(' ')[0]}</span>
-            </button>
-          ) : (
-            <button className="btn btn-ghost btn-sm login-btn" onClick={onLogin} aria-label={t.nav.login}><Icon name="user" size={18} /><span>{t.nav.login}</span></button>
-          )}
           <button className="btn btn-primary btn-sm desktop-only" onClick={onBook}>{t.nav.bookNow}</button>
           <button className={`menu-toggle ${menuOpen ? 'open' : ''}`} onClick={() => setMenuOpen(v => !v)} aria-label="Menu" aria-expanded={menuOpen}><span></span><span></span></button>
         </div>
@@ -874,17 +849,18 @@ function WorkSection({ t, isAr, items, onOpen }) {
 }
 
 /* ---------- Booking ---------- */
-function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit, user, onLoginRequest, settings }) {
+function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit, settings }) {
   const ref = useReveal([lang])
   const [form, setForm] = useState({ name:'', phone:'', car:'', service:'', date:'', time:'', notes:'' })
   const [errors, setErrors] = useState({})
   const [sent, setSent] = useState(false)
   const [last, setLast] = useState(null)
+  const [submitErr, setSubmitErr] = useState('')
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => { if (prefill.service) setForm(f => ({ ...f, service: prefill.service })) }, [prefill])
-  useEffect(() => { if (user) setForm(f => ({ ...f, name: f.name || user.name || '', phone: f.phone || user.phone || '' })) }, [user])
 
-  const carTypes = isAr ? ['سيارة صغيرة', 'سيارة كبيرة / SUV', 'سيدان', 'بيك أب', 'أخرى'] : ['Small car', 'Large car / SUV', 'Sedan', 'Pickup', 'Other']
+  const carTypes = isAr ? [{ v:'small', l:'سيارة صغيرة' }, { v:'large', l:'سيارة كبيرة / SUV' }] : [{ v:'small', l:'Small car' }, { v:'large', l:'Large car / SUV' }]
   const selected = services.find(s => s.id === form.service)
   const set = (k,v) => { setForm(f => ({...f,[k]:v})); setErrors(e => ({...e,[k]:''})) }
 
@@ -906,6 +882,7 @@ function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit
       name: form.name.trim(),
       phone: form.phone.trim(),
       car: form.car,
+      carLabel: (carTypes.find(c => c.v === form.car) || {}).l || form.car,
       serviceId: form.service,
       serviceLabel: selected?.name || form.service,
       price: selected?.price || 0,
@@ -913,11 +890,14 @@ function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit
       time: form.time,
       notes: form.notes.trim(),
     }
-    onSubmit(payload)
-    setLast(payload)
-    setSent(true)
-    setForm(f => ({ ...f, service:'', date:'', time:'', notes:'' }))
-    setPrefill({ service:'' })
+    setBusy(true); setSubmitErr('')
+    onSubmit(payload).then(saved => {
+      setLast({ ...payload, code: saved?.code || '' })
+      setSent(true)
+      setForm(f => ({ name:'', phone:'', car:'', service:'', date:'', time:'', notes:'' }))
+      setPrefill({ service:'' })
+    }).catch(ex => setSubmitErr(ex?.message || (isAr ? 'تعذر إرسال الحجز، حاول مرة أخرى' : 'Could not send booking')))
+      .finally(() => setBusy(false))
   }
 
   const waMsg = () => {
@@ -936,28 +916,7 @@ function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit
           <h2 className="section-title">{t.booking.title} <span className="accent">{t.booking.titleAccent}</span></h2>
           <p className="section-desc">{t.booking.desc}</p>
 
-          <div className="account-card">
-            {user ? (
-              <div className="account-card-top">
-                <div className="account-avatar">{(user.name || 'U').charAt(0)}</div>
-                <div>
-                  <strong className="account-name">{isAr ? 'أهلًا، ' : 'Hello, '}{user.name}</strong>
-                  <p className="account-sub">{isAr ? 'تم حفظ بياناتك لتعبئة الحجز تلقائيًا.' : 'Your details are saved to auto-fill booking.'}</p>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="account-card-top">
-                  <div className="account-avatar guest"><Icon name="user" size={20} /></div>
-                  <div>
-                    <strong className="account-name">{isAr ? 'سجّل دخولك لتجربة أسرع' : 'Log in for a faster experience'}</strong>
-                    <p className="account-sub">{isAr ? 'احفظ اسمك ورقمك لتعبئة الحجز تلقائيًا.' : 'Save your name and number to auto-fill bookings.'}</p>
-                  </div>
-                </div>
-                <button className="btn btn-outline btn-sm account-login-btn" onClick={onLoginRequest}>{isAr ? 'تسجيل الدخول' : 'Log in'}</button>
-              </>
-            )}
-          </div>
+          <div className="booking-direct-note"><Icon name="shield" size={20} /><span>${isAr ? 'احجز مباشرة بدون حساب أو كلمة مرور — سيتواصل معك فريق TAQS لتأكيد الموعد.' : 'Book directly with no account or password — the TAQS team will contact you to confirm.'}</span></div>
 
           <div className="booking-points">
             <div className="perk"><span className="perk-icon"><Icon name="calendar" size={20} /></span><div><strong>{isAr ? 'طلب حجز منظم' : 'Organized request'}</strong><p>{isAr ? 'اختر الخدمة والوقت المناسب لك.' : 'Choose your service and preferred time.'}</p></div></div>
@@ -985,7 +944,7 @@ function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit
                   <label>{t.booking.car}</label>
                   <select value={form.car} onChange={e=>set('car',e.target.value)}>
                     <option value="">{t.booking.carPh}</option>
-                    {carTypes.map(c => <option key={c} value={c}>{c}</option>)}
+                    {carTypes.map(c => <option key={c.v} value={c.v}>{c.l}</option>)}
                   </select>
                   {errors.car && <span className="field-error">{errors.car}</span>}
                 </div>
@@ -1021,7 +980,8 @@ function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit
                 <strong className="booking-total">{selected ? formatPrice(selected.price, lang) : '—'}</strong>
               </div>
               <p className="booking-policy">{t.booking.pendingNote}</p>
-              <button type="submit" className="btn btn-primary btn-block btn-lg"><span>{t.booking.submit}</span><Icon name={isAr?'arrowLeft':'arrow'} size={18} /></button>
+              {submitErr && <p className="form-error">{submitErr}</p>}
+              <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg"><span>{busy ? '...' : t.booking.submit}</span><Icon name={isAr?'arrowLeft':'arrow'} size={18} /></button>
             </form>
           ) : (
             <div className="booking-success">
@@ -1029,9 +989,11 @@ function BookingSection({ t, lang, isAr, services, prefill, setPrefill, onSubmit
               <h3>{t.booking.successTitle}</h3>
               <p>{t.booking.successDesc}</p>
               <div className="pending-badge"><span className="pending-dot"></span>{t.booking.statusPending}</div>
+              {last?.code && <div className="booking-code"><span>{isAr ? 'رقم الحجز' : 'Booking reference'}</span><strong dir="ltr">{last.code}</strong></div>}
               {last && (
                 <div className="success-summary">
                   <div><span>{t.booking.service}</span><strong>{last.serviceLabel}</strong></div>
+                  <div><span>{t.booking.car}</span><strong>{last.carLabel || last.car}</strong></div>
                   <div><span>{t.booking.date}</span><strong>{last.date} · {last.time}</strong></div>
                   <div><span>{t.booking.total}</span><strong className="green">{formatPrice(last.price, lang)}</strong></div>
                 </div>
@@ -1267,13 +1229,13 @@ function Footer({ t, isAr, onNav, onAdmin, settings }) {
 }
 
 /* ---------- Mobile tab bar ---------- */
-function MobileTabBar({ t, isAr, onNav, onBook, onAccount, user }) {
+function MobileTabBar({ t, isAr, onNav, onBook, onContact }) {
   const items = [
     { id:'home', icon:'home', label:t.nav.home, action:() => onNav('hero') },
     { id:'services', icon:'grid', label:t.nav.services, action:() => onNav('services') },
     { id:'book', icon:'calendar', label:isAr?'احجز':'Book', action:onBook, primary:true },
     { id:'work', icon:'eye', label:isAr?'الأعمال':'Work', action:() => onNav('work') },
-    { id:'account', icon:'user', label: user ? (isAr?'حسابي':'Account') : (isAr?'دخول':'Log in'), action:onAccount },
+    { id:'contact', icon:'pin', label:t.nav.contact, action:onContact },
   ]
   return (
     <nav className="mobile-tabbar" aria-label={isAr ? 'التنقل السفلي' : 'Bottom navigation'}>
@@ -1284,166 +1246,6 @@ function MobileTabBar({ t, isAr, onNav, onBook, onAccount, user }) {
         </button>
       ))}
     </nav>
-  )
-}
-
-/* ---------- Customer Auth Modal (Phone + WhatsApp OTP + Password) ---------- */
-function CustomerAuthModal({ isAr, onClose, onSendOtp, onVerifyOtp, onRegister, onResetPassword, onSignIn }) {
-  const [mode, setMode] = useState('login') // login | register | reset
-  const [step, setStep] = useState('form')  // form | phone | code | password
-  const [phone, setPhone] = useState('')
-  const [name, setName] = useState('')
-  const [code, setCode] = useState('')
-  const [password, setPassword] = useState('')
-  const [confirm, setConfirm] = useState('')
-  const [err, setErr] = useState('')
-  const [ok, setOk] = useState('')
-  const [busy, setBusy] = useState(false)
-  useEffect(() => { const onKey = (e) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
-
-  const go = (m, s) => { setMode(m); setStep(s); setErr(''); setOk(''); setCode(''); setPassword(''); setConfirm('') }
-  const validPhone = () => /^(05|5|\+?9665)\d{7,8}$/.test(phone.replace(/\s/g, ''))
-  const purpose = mode === 'reset' ? 'reset' : 'register'
-
-  const submitLogin = async (e) => {
-    e.preventDefault(); setErr(''); setOk('')
-    if (!validPhone()) { setErr(isAr ? 'أدخل رقم جوال سعودي صحيح' : 'Enter a valid Saudi phone number'); return }
-    if (!password) { setErr(isAr ? 'أدخل كلمة المرور' : 'Enter your password'); return }
-    setBusy(true)
-    try { await onSignIn(phone.trim(), password) }
-    catch (ex) { setErr(ex?.message || (isAr ? 'تعذر تسجيل الدخول' : 'Sign in failed')) }
-    setBusy(false)
-  }
-
-  const submitPhone = async (e) => {
-    e.preventDefault(); setErr(''); setOk('')
-    if (!validPhone()) { setErr(isAr ? 'أدخل رقم جوال سعودي صحيح (05XXXXXXXX)' : 'Enter a valid Saudi phone number'); return }
-    setBusy(true)
-    try { await onSendOtp({ phone: phone.trim(), purpose }); setStep('code') }
-    catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إرسال الرمز' : 'Could not send code')) }
-    setBusy(false)
-  }
-
-  const submitCode = async (e) => {
-    e.preventDefault(); setErr(''); setOk('')
-    if (!/^\d{6}$/.test(code.trim())) { setErr(isAr ? 'أدخل الرمز المكوّن من 6 أرقام' : 'Enter the 6-digit code'); return }
-    setBusy(true)
-    try {
-      const res = await onVerifyOtp({ phone: phone.trim(), code: code.trim(), purpose })
-      if (mode === 'register' && res?.exists) {
-        setErr(isAr ? 'هذا الرقم مسجّل مسبقًا — سجّل الدخول بكلمة المرور.' : 'This number already has an account — sign in with your password.')
-        setBusy(false); return
-      }
-      if (mode === 'reset' && !res?.exists) {
-        setErr(isAr ? 'لا يوجد حساب لهذا الرقم.' : 'No account found for this number.')
-        setBusy(false); return
-      }
-      if (mode === 'register' && res?.name) setName(res.name)
-      setStep('password')
-    } catch (ex) { setErr(ex?.message || (isAr ? 'الرمز غير صحيح' : 'Invalid code')) }
-    setBusy(false)
-  }
-
-  const submitPassword = async (e) => {
-    e.preventDefault(); setErr(''); setOk('')
-    if (mode === 'register' && !name.trim()) { setErr(isAr ? 'أدخل اسمك' : 'Enter your name'); return }
-    if (password.length < 6) { setErr(isAr ? 'كلمة المرور 6 أحرف على الأقل' : 'Password must be at least 6 characters'); return }
-    if (password !== confirm) { setErr(isAr ? 'كلمتا المرور غير متطابقتين' : 'Passwords do not match'); return }
-    setBusy(true)
-    try {
-      if (mode === 'register') {
-        await onRegister({ phone: phone.trim(), name: name.trim(), password })
-        await onSignIn(phone.trim(), password)
-      } else {
-        await onResetPassword({ phone: phone.trim(), password })
-        go('login', 'form')
-        setOk(isAr ? 'تم تحديث كلمة المرور بنجاح، سجّل الدخول الآن.' : 'Password updated. Sign in now.')
-      }
-    } catch (ex) { setErr(ex?.message || (isAr ? 'تعذر إكمال العملية' : 'Could not complete')) }
-    setBusy(false)
-  }
-
-  const title = mode === 'login'
-    ? (isAr ? 'تسجيل الدخول' : 'Sign in')
-    : mode === 'register'
-      ? (step === 'phone' ? (isAr ? 'إنشاء حساب جديد' : 'Create account') : step === 'code' ? (isAr ? 'رمز واتساب' : 'WhatsApp code') : (isAr ? 'أنشئ كلمة المرور' : 'Create password'))
-      : (step === 'phone' ? (isAr ? 'استعادة كلمة المرور' : 'Reset password') : step === 'code' ? (isAr ? 'رمز واتساب' : 'WhatsApp code') : (isAr ? 'كلمة مرور جديدة' : 'New password'))
-
-  const desc = mode === 'login'
-    ? (isAr ? 'أدخل رقم جوالك وكلمة المرور للدخول.' : 'Enter your phone number and password to sign in.')
-    : step === 'phone'
-      ? (isAr ? 'أدخل رقم جوالك السعودي وسنرسل رمز تحقق من 6 أرقام عبر واتساب TAQS CAR CARE.' : 'Enter your Saudi mobile number and we will send a 6-digit code via TAQS CAR CARE WhatsApp.')
-      : step === 'code'
-        ? (isAr ? 'أرسلنا رمزًا من 6 أرقام على واتساب رقم ' + phone : 'We sent a 6-digit code to WhatsApp number ' + phone)
-        : (isAr ? 'احمِ حسابك بكلمة مرور قوية.' : 'Protect your account with a strong password.')
-
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
-      <div className="login-modal" onClick={e => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="x" size={20} /></button>
-        <div className="login-modal-badge"><Icon name={mode === 'login' ? 'user' : 'wa'} size={24} /></div>
-        <p className="login-modal-kicker">TAQS CAR CARE</p>
-        <h2 className="login-modal-title">{title}</h2>
-        <p className="login-modal-desc">{desc}</p>
-
-        {mode === 'login' && (
-          <form className="login-form" onSubmit={submitLogin}>
-            <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" autoComplete="tel" autoFocus /></div>
-            <div className="field"><label>{isAr ? 'كلمة المرور' : 'Password'}</label><input type="password" value={password} onChange={e=>{setPassword(e.target.value);setErr('')}} placeholder="••••••••" autoComplete="current-password" /></div>
-            {err && <p className="form-error">{err}</p>}
-            {ok && <p className="field-success">{ok}</p>}
-            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-              <span>{busy ? '...' : (isAr ? 'تسجيل الدخول' : 'Sign in')}</span><Icon name={isAr ? 'arrowLeft' : 'arrow'} size={18} />
-            </button>
-            <div className="auth-gate-links">
-              <button type="button" onClick={() => go('reset', 'phone')}>{isAr ? 'نسيت كلمة المرور؟' : 'Forgot password?'}</button>
-              <button type="button" onClick={() => go('register', 'phone')}>{isAr ? 'إنشاء حساب جديد' : 'Create account'}</button>
-            </div>
-          </form>
-        )}
-
-        {mode !== 'login' && step === 'phone' && (
-          <form className="login-form" onSubmit={submitPhone}>
-            <div className="field"><label>{isAr ? 'رقم الجوال' : 'Phone number'}</label><input value={phone} onChange={e=>{setPhone(e.target.value);setErr('')}} placeholder="05XXXXXXXX" inputMode="tel" autoComplete="tel" autoFocus /></div>
-            {err && <p className="form-error">{err}</p>}
-            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-              <span>{busy ? '...' : (isAr ? 'إرسال الرمز عبر واتساب' : 'Send code via WhatsApp')}</span><Icon name="wa" size={18} />
-            </button>
-            <div className="auth-gate-links">
-              <button type="button" onClick={() => go('login', 'form')}>{isAr ? 'عندك حساب؟ سجّل دخول' : 'Have an account? Sign in'}</button>
-            </div>
-          </form>
-        )}
-
-        {mode !== 'login' && step === 'code' && (
-          <form className="login-form" onSubmit={submitCode}>
-            <div className="field"><label>{isAr ? 'رمز التحقق' : 'Verification code'}</label><input value={code} onChange={e=>{setCode(e.target.value);setErr('')}} placeholder="000000" inputMode="numeric" maxLength={6} className="otp-input" autoFocus /></div>
-            {err && <p className="form-error">{err}</p>}
-            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-              <span>{busy ? '...' : (isAr ? 'تأكيد الرمز' : 'Verify code')}</span><Icon name="check" size={18} />
-            </button>
-            <div className="auth-gate-links">
-              <button type="button" onClick={async () => { setErr(''); setBusy(true); try { await onSendOtp({ phone: phone.trim(), purpose }) } catch (ex) { setErr(ex?.message || '') } setBusy(false) }}>{isAr ? 'إعادة إرسال الرمز' : 'Resend code'}</button>
-              <button type="button" onClick={() => { setStep('phone'); setCode(''); setErr('') }}>{isAr ? 'تعديل الرقم' : 'Change number'}</button>
-            </div>
-          </form>
-        )}
-
-        {mode !== 'login' && step === 'password' && (
-          <form className="login-form" onSubmit={submitPassword}>
-            {mode === 'register' && <div className="field"><label>{isAr ? 'الاسم' : 'Name'}</label><input value={name} onChange={e=>{setName(e.target.value);setErr('')}} placeholder={isAr ? 'اسمك' : 'Your name'} autoFocus /></div>}
-            <div className="field"><label>{mode === 'reset' ? (isAr ? 'كلمة المرور الجديدة' : 'New password') : (isAr ? 'كلمة المرور' : 'Password')}</label><input type="password" value={password} onChange={e=>{setPassword(e.target.value);setErr('')}} placeholder="••••••••" autoComplete="new-password" autoFocus={mode === 'reset'} /></div>
-            <div className="field"><label>{isAr ? 'تأكيد كلمة المرور' : 'Confirm password'}</label><input type="password" value={confirm} onChange={e=>{setConfirm(e.target.value);setErr('')}} placeholder="••••••••" autoComplete="new-password" /></div>
-            {err && <p className="form-error">{err}</p>}
-            <button type="submit" disabled={busy} className="btn btn-primary btn-block btn-lg">
-              <span>{busy ? '...' : (mode === 'register' ? (isAr ? 'إنشاء الحساب ودخول' : 'Create account & sign in') : (isAr ? 'حفظ كلمة المرور' : 'Save password'))}</span><Icon name="check" size={18} />
-            </button>
-          </form>
-        )}
-
-        <p className="login-modal-note">{isAr ? 'تصفح الموقع والحجز متاح للجميع بدون تسجيل — حسابك لتسهيل الحجز فقط، وصلاحياته منفصلة عن الإدارة.' : 'Browsing and booking are open to everyone — your account is for faster booking only and is separate from admin access.'}</p>
-      </div>
-    </div>
   )
 }
 
@@ -1528,6 +1330,10 @@ function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, on
   const [forgotMode, setForgotMode] = useState(false)
   const [forgotDone, setForgotDone] = useState('')
   const [tab, setTab] = useState('bookings')
+  const [bookingQuery, setBookingQuery] = useState('')
+  const [editId, setEditId] = useState('')
+  const [editDate, setEditDate] = useState('')
+  const [editTime, setEditTime] = useState('')
   const [saved, setSaved] = useState('')
   const [draftServices, setDraftServices] = useState({})
   const [newImg, setNewImg] = useState({ src:'', alt:'', cat:'exterior', type:'single', before:'', after:'' })
@@ -1655,34 +1461,63 @@ function AdminView({ t, lang, isAr, authed, supabaseEnabled, uploadImageFile, on
 
         {tab === 'bookings' && (
           <div className="admin-panel">
-            <div className="admin-panel-head"><h2>{a.bookings.title}</h2></div>
-            {bookings.length === 0 ? <p className="admin-empty">{a.bookings.empty}</p> : (
-              <div className="admin-table-wrap">
-                <table className="admin-table">
-                  <thead><tr><th>{isAr?'العميل':'Customer'}</th><th>{isAr?'الجوال':'Phone'}</th><th>{isAr?'الخدمة':'Service'}</th><th>{isAr?'السيارة':'Car'}</th><th>{isAr?'الموعد':'Time'}</th><th>{isAr?'الحالة':'Status'}</th><th>{isAr?'إجراء':'Action'}</th></tr></thead>
-                  <tbody>
-                    {bookings.map(b => (
-                      <tr key={b.id}>
-                        <td><strong>{b.name}</strong></td>
-                        <td dir="ltr">{b.phone}</td>
-                        <td>{b.serviceLabel} <span className="muted">({b.price} SAR)</span></td>
-                        <td>{b.car}</td>
-                        <td><span className="nowrap">{b.date}</span> <span className="muted">{b.time}</span></td>
-                        <td><span className={`status-pill status-${b.status}`}>{statusLabel(b.status)}</span></td>
-                        <td>
-                          <div className="admin-actions">
-                            {b.status === 'pending' && <button className="mini-btn confirm" onClick={()=>updateBooking(b.id,{status:'accepted'})}>{a.bookings.accept}</button>}
-                            {b.status === 'pending' && <button className="mini-btn cancel" onClick={()=>updateBooking(b.id,{status:'rejected'})}>{a.bookings.reject}</button>}
-                            {b.status === 'accepted' && <button className="mini-btn done" onClick={()=>updateBooking(b.id,{status:'completed'})}>{a.bookings.complete}</button>}
-                            <button className="mini-btn danger" onClick={()=>deleteBooking(b.id)} aria-label="delete"><Icon name="trash" size={15} /></button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <div className="admin-panel-head">
+              <h2>{a.bookings.title}</h2>
+              <input className="admin-search" value={bookingQuery} onChange={e => setBookingQuery(e.target.value)}
+                placeholder={isAr ? 'ابحث برقم الحجز أو الجوال أو الاسم...' : 'Search by booking code, phone or name...'} />
+            </div>
+            {(() => {
+              const q = bookingQuery.trim().toLowerCase()
+              const list = q ? bookings.filter(b => [b.code, b.phone, b.name, b.serviceLabel].some(v => String(v || '').toLowerCase().includes(q))) : bookings
+              if (list.length === 0) return <p className="admin-empty">{q ? (isAr ? 'لا توجد حجوزات مطابقة للبحث.' : 'No matching bookings.') : a.bookings.empty}</p>
+              return (
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead><tr><th>{isAr?'رقم الحجز':'Ref'}</th><th>{isAr?'العميل':'Customer'}</th><th>{isAr?'الجوال':'Phone'}</th><th>{isAr?'الخدمة':'Service'}</th><th>{isAr?'السيارة':'Car'}</th><th>{isAr?'الموعد':'Time'}</th><th>{isAr?'الحالة':'Status'}</th><th>{isAr?'إجراء':'Action'}</th></tr></thead>
+                    <tbody>
+                      {list.map(b => (
+                        <tr key={b.id}>
+                          <td dir="ltr"><span className="booking-ref">{b.code || '—'}</span></td>
+                          <td><strong>{b.name}</strong>{b.notes && <p className="muted note-line">{b.notes}</p>}</td>
+                          <td dir="ltr">{b.phone}</td>
+                          <td>{b.serviceLabel} <span className="muted">({b.price} SAR)</span></td>
+                          <td>{b.carLabel || b.car}</td>
+                          <td>
+                            {editId === b.id ? (
+                              <div className="reschedule-fields">
+                                <input type="date" value={editDate} onChange={e => setEditDate(e.target.value)} />
+                                <select value={editTime} onChange={e => setEditTime(e.target.value)}>
+                                  {t.booking.times.map(tm => <option key={tm} value={tm}>{tm}</option>)}
+                                </select>
+                                <button className="mini-btn confirm" onClick={() => { updateBooking(b.id, { date: editDate, time: editTime }); setEditId('') }}>{isAr ? 'حفظ' : 'Save'}</button>
+                                <button className="mini-btn" onClick={() => setEditId('')}>{isAr ? 'إلغاء' : 'Cancel'}</button>
+                              </div>
+                            ) : (<span className="nowrap">{b.date} <span className="muted">{b.time}</span></span>)}
+                          </td>
+                          <td>
+                            <select className="status-select" value={b.status} onChange={e => updateBooking(b.id, { status: e.target.value })}>
+                              <option value="pending">{statusLabel('pending')}</option>
+                              <option value="accepted">{statusLabel('accepted')}</option>
+                              <option value="rejected">{statusLabel('rejected')}</option>
+                              <option value="completed">{statusLabel('completed')}</option>
+                            </select>
+                          </td>
+                          <td>
+                            <div className="admin-actions">
+                              {b.status === 'pending' && <button className="mini-btn confirm" onClick={()=>updateBooking(b.id,{status:'accepted'})}>{a.bookings.accept}</button>}
+                              {b.status === 'pending' && <button className="mini-btn cancel" onClick={()=>updateBooking(b.id,{status:'rejected'})}>{a.bookings.reject}</button>}
+                              {b.status === 'accepted' && <button className="mini-btn done" onClick={()=>updateBooking(b.id,{status:'completed'})}>{a.bookings.complete}</button>}
+                              <button className="mini-btn" onClick={() => { setEditId(b.id); setEditDate(b.date || ''); setEditTime(b.time || '') }}>{isAr ? 'تعديل الموعد' : 'Reschedule'}</button>
+                              <button className="mini-btn danger" onClick={()=>deleteBooking(b.id)} aria-label="delete"><Icon name="trash" size={15} /></button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            })()}
           </div>
         )}
 

@@ -13,7 +13,7 @@ npm run dev
 npm run build
 ```
 
-## Supabase setup (shared data + secure admin)
+## Supabase setup (shared content + admin)
 1. Run `supabase-setup.sql` in Supabase Dashboard > SQL Editor.
 2. Create an admin user in **Authentication > Users > Add user** (enable Auto Confirm User).
 3. Allowlist that email:
@@ -21,15 +21,15 @@ npm run build
 insert into public.taqs_admins (email) values ('your-admin-email@example.com') on conflict do nothing;
 ```
 4. Admin panel: `#/admin` — email + password, with «نسيت كلمة المرور؟» recovery via Supabase Auth email.
-5. Only emails in `public.taqs_admins` can access admin data (verified server-side by `public.is_taqs_admin()` RLS + RPC). No `service_role` key or WhatsApp secrets exist in the frontend.
+5. Only emails in `public.taqs_admins` can access admin data (server-side `public.is_taqs_admin()` RLS + RPC). No `service_role` key exists in the frontend.
 
-## Customer auth (Saudi phone + WhatsApp OTP + password)
-1. Run `supabase-whatsapp-otp.sql` in SQL Editor (additive only; never deletes existing data).
-2. In Meta Business Suite, configure **WhatsApp Business Cloud API** and create/approve an Arabic template named `taqs_otp`:
-   `رمز تحقق {{1}} من TAQS CAR CARE صالح لـ {{2}} دقائق. لا تشاركه مع أي شخص.`
-3. Deploy `supabase/functions/whatsapp-otp/index.ts` as an Edge Function named `whatsapp-otp`.
-4. Set Edge Function secrets (**Dashboard > Edge Functions > Secrets**):
-   - `WHATSAPP_TOKEN` — Meta permanent access token
-   - `WHATSAPP_PHONE_NUMBER_ID` — Meta WhatsApp phone number ID
-   - `WHATSAPP_TEMPLATE_NAME` — optional, defaults to `taqs_otp`
-5. Flow: new customer enters Saudi mobile → receives 6-digit WhatsApp code → verifies on server → creates & confirms password → Supabase Auth creates the account with a bcrypt-hashed password and signs them in. Returning customers sign in with mobile + password without OTP. Forgot password uses WhatsApp OTP to set a new password. Customer accounts are isolated from `taqs_admins` by RLS.
+## Direct guest booking (no customer account)
+1. Run `supabase-bookings.sql` in SQL Editor (additive only; preserves existing bookings).
+2. Deploy `supabase/functions/taqs-bookings/index.ts` as an Edge Function named `taqs-bookings`.
+3. Customers book without signing in: name, Saudi mobile, car size (small/large), service, date, time, optional notes.
+4. The Edge Function validates input on the server, generates a unique reference (`TQ-YYYYMMDD-XXXX`), and inserts the booking with status `pending`. Customers cannot read or modify any bookings.
+5. Admin can search by reference/phone/name, accept/reject/complete, reschedule (date & time), update status, delete, and manage services/prices/content.
+
+## Removing the legacy customer OTP system
+1. Run `supabase-cleanup-customer-auth.sql` in SQL Editor (revokes client access; does not drop tables or delete data).
+2. Delete the old Edge Function `whatsapp-otp` and its Secrets from Supabase Dashboard.
